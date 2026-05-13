@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "current_dataset_id": "46d1b10c-1c66-4294-84b9-b2049ac378d4",
+  "analysis_config": {
+    "46d1b10c-1c66-4294-84b9-b2049ac378d4": {
+      "dataset_id": "46d1b10c-1c66-4294-84b9-b2049ac378d4",
+      "time_window": {
+        "mode": "manual",
+        "start_s": 0.0,
+        "end_s": 12.0
+      },
+      "processing": {
+        "target_fs": 25600.0,
+        "dt": 0.2,
+        "overlap": 0.75
+      }
+    }
+  },
+  "datasets": [
+    {
+      "id": "46d1b10c-1c66-4294-84b9-b2049ac378d4",
+      "name": "FN115000-04_SN92527_NORM_road_5t_Para-100_vw_02",
+      "source_path": "C:\\Users\\LZanellati\\nvh_app\\FN115000-04_SN92527_NORM_road_5t_Para-100_vw_02.mat",
+      "format_name": "mat",
+      "tags": [],
+      "assignments": {
+        "Signal_00": {
+          "role": "mic",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_01": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_02": {
+          "role": "acc",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_03": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_04": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_05": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_06": {
+          "role": "acc",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_07": {
+          "role": "acc",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_08": {
+          "role": "acc",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_09": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_10": {
+          "role": "tacho",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_11": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_12": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,1383 @@
+from __future__ import annotations
+
+import uuid
+import numpy as np
+
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
+
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.workflows.stft_runner import (
+    get_available_stft_channels,
+    run_stft_for_channel,
+    run_stft_for_all_channels,
+)
+
+from app.gui.state import AppState
+from app.workflows.import_workflow import build_registry, import_measurement
+from app.workflows.project_io import save_project, load_project
+from app.workflows.analysis_prep import collect_mapped_channels, validate_analysis_inputs
+from app.workflows.analysis_config_builder import (
+    build_dataset_analysis_config,
+    validate_manual_time_window,
+    validate_speed_source_config,
+)
+
+
+ROLE_OPTIONS = ["", "tacho", "acc", "mic", "other"]
+GROUP_OPTIONS = ["", "gearbox", "motor", "housing", "acoustic", "generic"]
+AXIS_OPTIONS = ["", "x", "y", "z"]
+SPEED_MODE_OPTIONS = [
+    ("RPM direct", "rpm_direct"),
+    ("TTL pulse", "ttl_pulse"),
+]
+TTL_EDGE_OPTIONS = ["rising", "falling"]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+
+        self.state = AppState()
+        self.registry = build_registry()
+
+        self.setWindowTitle("NVH App")
+        self.resize(1380, 860)
+
+        self._build_ui()
+        self._refresh_all()
+
+    # =========================================================
+    # UI
+    # =========================================================
+
+    def _build_ui(self) -> None:
+        self.tabs = QTabWidget(self)
+        self.setCentralWidget(self.tabs)
+
+        self.import_tab = QWidget()
+        self.mapping_tab = QWidget()
+        self.analysis_tab = QWidget()
+        self.results_tab = QWidget()
+
+        self.tabs.addTab(self.import_tab, "Import")
+        self.tabs.addTab(self.mapping_tab, "Mapping")
+        self.tabs.addTab(self.analysis_tab, "Analysis")
+        self.tabs.addTab(self.results_tab, "Results")
+
+        self._build_import_tab()
+        self._build_mapping_tab()
+        self._build_analysis_tab()
+        self._build_results_tab()
+
+    # =========================================================
+    # IMPORT TAB
+    # =========================================================
+
+    def _build_import_tab(self) -> None:
+        layout = QVBoxLayout(self.import_tab)
+
+        top_bar = QHBoxLayout()
+
+        self.btn_add = QPushButton("Add file")
+        self.btn_remove = QPushButton("Remove")
+        self.btn_rename = QPushButton("Rename")
+        self.btn_tags = QPushButton("Tags")
+        self.btn_save = QPushButton("Save project")
+        self.btn_open = QPushButton("Open project")
+
+        self.btn_add.clicked.connect(self._add_dataset)
+        self.btn_remove.clicked.connect(self._remove_dataset)
+        self.btn_rename.clicked.connect(self._rename_dataset)
+        self.btn_tags.clicked.connect(self._edit_tags)
+        self.btn_save.clicked.connect(self._save_project)
+        self.btn_open.clicked.connect(self._open_project)
+
+        top_bar.addWidget(self.btn_add)
+        top_bar.addWidget(self.btn_remove)
+        top_bar.addWidget(self.btn_rename)
+        top_bar.addWidget(self.btn_tags)
+        top_bar.addWidget(self.btn_save)
+        top_bar.addWidget(self.btn_open)
+        top_bar.addStretch()
+
+        splitter = QSplitter(Qt.Horizontal)
+
+        left_widget = QWidget()
+        left_layout = QVBoxLayout(left_widget)
+
+        self.dataset_list = QListWidget()
+        self.dataset_list.currentItemChanged.connect(self._on_dataset_selected)
+
+        self.signal_list = QListWidget()
+        self.signal_list.currentItemChanged.connect(self._on_signal_selected)
+
+        left_layout.addWidget(QLabel("Datasets"))
+        left_layout.addWidget(self.dataset_list)
+        left_layout.addWidget(QLabel("Signals"))
+        left_layout.addWidget(self.signal_list)
+
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+
+        self.figure = Figure()
+        self.canvas = FigureCanvas(self.figure)
+
+        self.details = QTextEdit()
+        self.details.setReadOnly(True)
+
+        right_layout.addWidget(QLabel("Signal preview"))
+        right_layout.addWidget(self.canvas, stretch=4)
+        right_layout.addWidget(QLabel("Signal details"))
+        right_layout.addWidget(self.details, stretch=2)
+
+        splitter.addWidget(left_widget)
+        splitter.addWidget(right_widget)
+        splitter.setSizes([420, 960])
+
+        layout.addLayout(top_bar)
+        layout.addWidget(splitter)
+
+    # =========================================================
+    # MAPPING TAB
+    # =========================================================
+
+    def _build_mapping_tab(self) -> None:
+        layout = QVBoxLayout(self.mapping_tab)
+
+        top_bar = QHBoxLayout()
+        self.mapping_dataset_combo = QComboBox()
+        self.mapping_dataset_combo.currentIndexChanged.connect(self._on_mapping_dataset_changed)
+
+        self.btn_apply_mapping = QPushButton("Apply mapping changes")
+        self.btn_apply_mapping.clicked.connect(self._apply_mapping_table)
+
+        self.mapping_status = QLabel("No dataset selected")
+
+        top_bar.addWidget(QLabel("Dataset:"))
+        top_bar.addWidget(self.mapping_dataset_combo)
+        top_bar.addWidget(self.btn_apply_mapping)
+        top_bar.addStretch()
+        top_bar.addWidget(self.mapping_status)
+
+        self.mapping_table = QTableWidget(0, 5)
+        self.mapping_table.setHorizontalHeaderLabels(
+            ["signal_key", "signal_name", "role", "group", "axis"]
+        )
+        self.mapping_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+
+        self.mapping_preview = QTextEdit()
+        self.mapping_preview.setReadOnly(True)
+
+        layout.addLayout(top_bar)
+        layout.addWidget(self.mapping_table, stretch=4)
+        layout.addWidget(QLabel("Current dataset mapping preview"))
+        layout.addWidget(self.mapping_preview, stretch=2)
+
+    # =========================================================
+    # ANALYSIS TAB
+    # =========================================================
+
+    def _build_analysis_tab(self) -> None:
+        layout = QVBoxLayout(self.analysis_tab)
+
+        top_bar = QHBoxLayout()
+
+        self.analysis_dataset_combo = QComboBox()
+        self.analysis_dataset_combo.currentIndexChanged.connect(self._on_analysis_dataset_changed)
+
+        self.btn_refresh_analysis = QPushButton("Refresh analysis view")
+        self.btn_refresh_analysis.clicked.connect(self._refresh_analysis_tab)
+
+        top_bar.addWidget(QLabel("Dataset:"))
+        top_bar.addWidget(self.analysis_dataset_combo)
+        top_bar.addWidget(self.btn_refresh_analysis)
+        top_bar.addStretch()
+
+        self.analysis_status = QLabel("No dataset selected")
+
+        form_widget = QWidget()
+        form_layout = QFormLayout(form_widget)
+
+        self.analysis_t_start = QLineEdit()
+        self.analysis_t_end = QLineEdit()
+        self.analysis_target_fs = QLineEdit("25600")
+        self.analysis_dt = QLineEdit("0.4")
+        self.analysis_overlap = QLineEdit("0.5")
+
+        self.analysis_speed_signal = QComboBox()
+        self.analysis_speed_mode = QComboBox()
+        for label, value in SPEED_MODE_OPTIONS:
+            self.analysis_speed_mode.addItem(label, value)
+        self.analysis_speed_mode.currentIndexChanged.connect(self._on_speed_mode_changed)
+
+        self.analysis_speed_fs_override = QLineEdit()
+        self.analysis_pulses_per_rev = QLineEdit()
+        self.analysis_ttl_threshold = QLineEdit("2.5")
+        self.analysis_ttl_edge = QComboBox()
+        self.analysis_ttl_edge.addItems(TTL_EDGE_OPTIONS)
+        self.analysis_ttl_min_pulse_distance = QLineEdit()
+        self.analysis_ttl_smooth_window = QLineEdit("1")
+
+        form_layout.addRow("Start time [s]", self.analysis_t_start)
+        form_layout.addRow("End time [s]", self.analysis_t_end)
+        form_layout.addRow("Target fs [Hz]", self.analysis_target_fs)
+        form_layout.addRow("STFT dt [s]", self.analysis_dt)
+        form_layout.addRow("Overlap [0..1]", self.analysis_overlap)
+        form_layout.addRow(QLabel("------ Speed source ------"), QLabel(""))
+        form_layout.addRow("Speed signal", self.analysis_speed_signal)
+        form_layout.addRow("Speed mode", self.analysis_speed_mode)
+        form_layout.addRow("Speed fs override [Hz]", self.analysis_speed_fs_override)
+        form_layout.addRow("TTL pulses / rev", self.analysis_pulses_per_rev)
+        form_layout.addRow("TTL threshold", self.analysis_ttl_threshold)
+        form_layout.addRow("TTL edge", self.analysis_ttl_edge)
+        form_layout.addRow("TTL min pulse distance [s]", self.analysis_ttl_min_pulse_distance)
+        form_layout.addRow("TTL smooth window", self.analysis_ttl_smooth_window)
+
+        self.btn_store_analysis_config = QPushButton("Store analysis config")
+        self.btn_preview_rpm = QPushButton("Preview RPM")
+        self.btn_preview_rpm.clicked.connect(self._preview_rpm)
+        self.btn_store_analysis_config.clicked.connect(self._store_analysis_config)
+
+        self.analysis_summary = QTextEdit()
+        self.analysis_summary.setReadOnly(True)
+
+        layout.addLayout(top_bar)
+        layout.addWidget(self.analysis_status)
+        layout.addWidget(QLabel("Analysis parameters"))
+        layout.addWidget(form_widget)
+        layout.addWidget(self.btn_store_analysis_config)
+        layout.addWidget(QLabel("Mapped channels used for analysis"))
+        layout.addWidget(self.analysis_summary)
+        layout.addWidget(self.btn_store_analysis_config)
+        layout.addWidget(self.btn_preview_rpm)
+
+        self._update_speed_mode_fields()
+
+    # =========================================================
+    # RESULTS TAB
+    # =========================================================
+
+    def _build_results_tab(self) -> None:
+        layout = QVBoxLayout(self.results_tab)
+
+        top_bar = QHBoxLayout()
+
+        self.results_dataset_combo = QComboBox()
+        self.results_channel_type_combo = QComboBox()
+        self.results_channel_type_combo.addItems(["acc", "mic", "other"])
+        self.results_channel_type_combo.currentIndexChanged.connect(self._refresh_results_channel_combo)
+
+        self.results_channel_combo = QComboBox()
+
+        self.btn_run_stft = QPushButton("Run STFT")
+        self.btn_run_stft.clicked.connect(self._run_stft_preview)
+
+        top_bar.addWidget(QLabel("Dataset:"))
+        top_bar.addWidget(self.results_dataset_combo)
+        top_bar.addWidget(QLabel("Channel type:"))
+        top_bar.addWidget(self.results_channel_type_combo)
+        top_bar.addWidget(QLabel("Channel:"))
+        top_bar.addWidget(self.results_channel_combo)
+        top_bar.addWidget(self.btn_run_stft)
+        top_bar.addStretch()
+
+        limits_bar = QHBoxLayout()
+
+        self.results_rpm_min = QLineEdit()
+        self.results_rpm_max = QLineEdit()
+        self.results_freq_min = QLineEdit()
+        self.results_freq_max = QLineEdit()
+        self.results_amp_min = QLineEdit()
+        self.results_amp_max = QLineEdit()
+
+        limits_bar.addWidget(QLabel("RPM min"))
+        limits_bar.addWidget(self.results_rpm_min)
+        limits_bar.addWidget(QLabel("RPM max"))
+        limits_bar.addWidget(self.results_rpm_max)
+        limits_bar.addWidget(QLabel("Freq min [Hz]"))
+        limits_bar.addWidget(self.results_freq_min)
+        limits_bar.addWidget(QLabel("Freq max [Hz]"))
+        limits_bar.addWidget(self.results_freq_max)
+        limits_bar.addWidget(QLabel("Amp min"))
+        limits_bar.addWidget(self.results_amp_min)
+        limits_bar.addWidget(QLabel("Amp max"))
+        limits_bar.addWidget(self.results_amp_max)
+
+        self.results_status = QLabel("No results yet")
+
+        self.results_figure = Figure()
+        self.results_canvas = FigureCanvas(self.results_figure)
+
+        self.results_info = QTextEdit()
+        self.results_info.setReadOnly(True)
+
+        layout.addLayout(top_bar)
+        layout.addLayout(limits_bar)
+        layout.addWidget(self.results_status)
+        layout.addWidget(self.results_canvas, stretch=4)
+        layout.addWidget(QLabel("STFT info"))
+        layout.addWidget(self.results_info, stretch=2)
+
+    # =========================================================
+    # DATASET MANAGEMENT
+    # =========================================================
+
+    def _add_dataset(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select file")
+        if not path:
+            return
+
+        try:
+            measurement = import_measurement(path)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", str(e))
+            return
+
+        default_name = (
+            measurement.source_path.stem
+            if hasattr(measurement, "source_path")
+            else f"Dataset_{len(self.state.datasets) + 1}"
+        )
+
+        name, ok = QInputDialog.getText(
+            self,
+            "Dataset name",
+            "Name:",
+            text=default_name,
+        )
+        if not ok or not name:
+            name = default_name
+
+        dataset = {
+            "id": str(uuid.uuid4()),
+            "name": name,
+            "raw": measurement,
+            "tags": [],
+            "assignments": {},
+        }
+
+        self.state.datasets.append(dataset)
+        self.state.current_dataset_id = dataset["id"]
+
+        self._refresh_all()
+
+    def _remove_dataset(self) -> None:
+        item = self.dataset_list.currentItem()
+        if not item:
+            return
+
+        dataset_id = item.data(Qt.UserRole)
+
+        self.state.datasets = [
+            d for d in self.state.datasets if d["id"] != dataset_id
+        ]
+
+        if self.state.current_dataset_id == dataset_id:
+            self.state.current_dataset_id = None
+
+        if self.state.datasets and self.state.current_dataset_id is None:
+            self.state.current_dataset_id = self.state.datasets[0]["id"]
+
+        self._refresh_all()
+
+    def _rename_dataset(self) -> None:
+        ds = self._get_current_dataset()
+        if not ds:
+            return
+
+        name, ok = QInputDialog.getText(
+            self,
+            "Rename dataset",
+            "Name:",
+            text=ds["name"],
+        )
+        if ok and name:
+            ds["name"] = name
+            self._refresh_all()
+
+    def _edit_tags(self) -> None:
+        ds = self._get_current_dataset()
+        if not ds:
+            return
+
+        tags, ok = QInputDialog.getText(
+            self,
+            "Edit tags",
+            "Comma separated:",
+            text=",".join(ds["tags"]),
+        )
+
+        if ok:
+            ds["tags"] = [t.strip() for t in tags.split(",") if t.strip()]
+            self._refresh_all()
+
+    # =========================================================
+    # PROJECT IO
+    # =========================================================
+
+    def _save_project(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save project",
+            "",
+            "JSON files (*.json);;All files (*)",
+        )
+        if not path:
+            return
+
+        try:
+            save_project(self.state, path)
+            QMessageBox.information(self, "Project saved", f"Project saved to:\n{path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Save error", str(e))
+
+    def _open_project(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open project",
+            "",
+            "JSON files (*.json);;All files (*)",
+        )
+        if not path:
+            return
+
+        try:
+            self.state = load_project(path)
+            self._refresh_all()
+            QMessageBox.information(self, "Project loaded", f"Project loaded from:\n{path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Open error", str(e))
+
+    # =========================================================
+    # REFRESH
+    # =========================================================
+
+    def _refresh_all(self) -> None:
+        if self.state.current_dataset_id is None and self.state.datasets:
+            self.state.current_dataset_id = self.state.datasets[0]["id"]
+
+        self._refresh_datasets()
+        self._refresh_signals()
+        self._refresh_mapping_tab()
+        self._refresh_analysis_tab()
+        self._refresh_results_tab()
+
+    def _refresh_results_tab(self) -> None:
+        self.results_dataset_combo.blockSignals(True)
+        self.results_dataset_combo.clear()
+
+        current_idx = -1
+        for idx, dataset in enumerate(self.state.datasets):
+            self.results_dataset_combo.addItem(dataset["name"], dataset["id"])
+            if dataset["id"] == self.state.current_dataset_id:
+                current_idx = idx
+
+        if current_idx >= 0:
+            self.results_dataset_combo.setCurrentIndex(current_idx)
+
+        self.results_dataset_combo.blockSignals(False)
+
+        self._refresh_results_channel_combo()
+
+        if not self.state.datasets:
+            self.results_status.setText("No dataset available")
+            self.results_info.clear()
+            self.results_figure.clear()
+            self.results_canvas.draw()
+
+    def _refresh_results_channel_combo(self) -> None:
+        self.results_channel_combo.blockSignals(True)
+        self.results_channel_combo.clear()
+
+        dataset_id = self.results_dataset_combo.currentData()
+        channel_type = self.results_channel_type_combo.currentText()
+
+        if dataset_id is None:
+            self.results_channel_combo.blockSignals(False)
+            return
+
+        ds = None
+        for dataset in self.state.datasets:
+            if dataset["id"] == dataset_id:
+                ds = dataset
+                break
+
+        if ds is None:
+            self.results_channel_combo.blockSignals(False)
+            return
+
+        cfg = self.state.analysis_config.get(ds["id"])
+        if not cfg:
+            self.results_channel_combo.addItem("<no analysis config>", None)
+            self.results_channel_combo.blockSignals(False)
+            return
+
+        try:
+            channels = get_available_stft_channels(
+                dataset=ds,
+                dataset_cfg=cfg,
+                channel_type=channel_type,
+            )
+        except Exception:
+            channels = []
+
+        self.results_channel_combo.addItem("<all mapped channels>", "all")
+
+        for idx, ch in enumerate(channels):
+            label = f"{ch['signal_key']} | {ch['name']}"
+            self.results_channel_combo.addItem(label, idx)
+
+        self.results_channel_combo.blockSignals(False)
+
+    def _parse_optional_float_from_text(self, text: str):
+        text = text.strip()
+        if text == "":
+            return None
+        return float(text)
+
+    def _read_results_limits(self) -> dict:
+        return {
+            "rpm_min": self._parse_optional_float_from_text(self.results_rpm_min.text()),
+            "rpm_max": self._parse_optional_float_from_text(self.results_rpm_max.text()),
+            "freq_min": self._parse_optional_float_from_text(self.results_freq_min.text()),
+            "freq_max": self._parse_optional_float_from_text(self.results_freq_max.text()),
+            "amp_min": self._parse_optional_float_from_text(self.results_amp_min.text()),
+            "amp_max": self._parse_optional_float_from_text(self.results_amp_max.text()),
+        }
+
+    def _refresh_datasets(self) -> None:
+        self.dataset_list.blockSignals(True)
+        self.dataset_list.clear()
+
+        current_row = None
+
+        for idx, ds in enumerate(self.state.datasets):
+            label = ds["name"]
+            if ds.get("tags"):
+                label += f"  [{', '.join(ds['tags'])}]"
+
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, ds["id"])
+            self.dataset_list.addItem(item)
+
+            if ds["id"] == self.state.current_dataset_id:
+                current_row = idx
+
+        self.dataset_list.blockSignals(False)
+
+        if current_row is not None:
+            self.dataset_list.setCurrentRow(current_row)
+
+    def _refresh_signals(self) -> None:
+        self.signal_list.blockSignals(True)
+        self.signal_list.clear()
+
+        ds = self._get_current_dataset()
+        if not ds:
+            self.signal_list.blockSignals(False)
+            self.figure.clear()
+            self.canvas.draw()
+            self.details.clear()
+            return
+
+        for key, sig in ds["raw"].signals.items():
+            display_name = getattr(sig, "name", key)
+            item = QListWidgetItem(f"{key} | {display_name}")
+            item.setData(Qt.UserRole, key)
+            self.signal_list.addItem(item)
+
+        self.signal_list.blockSignals(False)
+
+        if self.signal_list.count() > 0:
+            self.signal_list.setCurrentRow(0)
+
+    def _refresh_mapping_tab(self) -> None:
+        self.mapping_dataset_combo.blockSignals(True)
+        self.mapping_dataset_combo.clear()
+
+        current_idx = -1
+        for idx, dataset in enumerate(self.state.datasets):
+            self.mapping_dataset_combo.addItem(dataset["name"], dataset["id"])
+            if dataset["id"] == self.state.current_dataset_id:
+                current_idx = idx
+
+        if current_idx >= 0:
+            self.mapping_dataset_combo.setCurrentIndex(current_idx)
+
+        self.mapping_dataset_combo.blockSignals(False)
+
+        self._populate_mapping_table()
+        self._refresh_mapping_preview()
+
+    def _populate_mapping_table(self) -> None:
+        ds = self._get_current_dataset()
+        self.mapping_table.setRowCount(0)
+
+        if not ds:
+            self.mapping_status.setText("No dataset selected")
+            return
+
+        self.mapping_status.setText(
+            f"Editing mapping for: {ds['name']} ({len(ds['raw'].signals)} signals)"
+        )
+
+        for row, (signal_key, sig) in enumerate(ds["raw"].signals.items()):
+            self.mapping_table.insertRow(row)
+
+            key_item = QTableWidgetItem(signal_key)
+            key_item.setFlags(key_item.flags() & ~Qt.ItemIsEditable)
+
+            name_item = QTableWidgetItem(getattr(sig, "name", signal_key))
+            name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
+
+            assignment = ds["assignments"].get(
+                signal_key,
+                {"role": "", "group": "", "axis": ""},
+            )
+
+            self.mapping_table.setItem(row, 0, key_item)
+            self.mapping_table.setItem(row, 1, name_item)
+
+            role_combo = QComboBox()
+            role_combo.addItems(ROLE_OPTIONS)
+            role_combo.setCurrentText(assignment.get("role", ""))
+            self.mapping_table.setCellWidget(row, 2, role_combo)
+
+            group_combo = QComboBox()
+            group_combo.addItems(GROUP_OPTIONS)
+            group_combo.setCurrentText(assignment.get("group", ""))
+            self.mapping_table.setCellWidget(row, 3, group_combo)
+
+            axis_combo = QComboBox()
+            axis_combo.addItems(AXIS_OPTIONS)
+            axis_combo.setCurrentText(assignment.get("axis", ""))
+            self.mapping_table.setCellWidget(row, 4, axis_combo)
+
+    def _refresh_mapping_preview(self) -> None:
+        ds = self._get_current_dataset()
+        if not ds:
+            self.mapping_preview.clear()
+            return
+
+        lines = [
+            f"Dataset: {ds['name']}",
+            "",
+            "Assigned channels:",
+        ]
+
+        has_any = False
+        for signal_key, assignment in ds["assignments"].items():
+            role = assignment.get("role", "")
+            group = assignment.get("group", "")
+            axis = assignment.get("axis", "")
+
+            if any([role, group, axis]):
+                has_any = True
+                lines.append(
+                    f"- {signal_key}: role={role or '-'}, group={group or '-'}, axis={axis or '-'}"
+                )
+
+        if not has_any:
+            lines.append("- none")
+
+        self.mapping_preview.setPlainText("\n".join(lines))
+
+    def _refresh_analysis_tab(self) -> None:
+        ds = self._get_current_dataset()
+
+        self.analysis_dataset_combo.blockSignals(True)
+        self.analysis_dataset_combo.clear()
+
+        current_idx = -1
+        for idx, dataset in enumerate(self.state.datasets):
+            self.analysis_dataset_combo.addItem(dataset["name"], dataset["id"])
+            if dataset["id"] == self.state.current_dataset_id:
+                current_idx = idx
+
+        if current_idx >= 0:
+            self.analysis_dataset_combo.setCurrentIndex(current_idx)
+
+        self.analysis_dataset_combo.blockSignals(False)
+
+        self._populate_speed_signal_combo(ds)
+        self._load_analysis_fields_from_state(ds)
+        self._update_speed_mode_fields()
+
+        if not ds:
+            self.analysis_status.setText("No dataset selected")
+            self.analysis_summary.clear()
+            return
+
+        mapped = collect_mapped_channels(ds)
+        validation_errors = validate_analysis_inputs(ds)
+        analysis_cfg = self.state.analysis_config.get(ds["id"])
+
+        self.analysis_status.setText(
+            f"Dataset: {ds['name']} | "
+            f"Tacho: {len(mapped['tacho'])} | "
+            f"Acc: {len(mapped['acc'])} | "
+            f"Mic: {len(mapped['mic'])}"
+        )
+
+        lines = []
+
+        if validation_errors:
+            lines.append("Validation:")
+            for msg in validation_errors:
+                lines.append(f"- {msg}")
+            lines.append("")
+        else:
+            lines.append("Validation:")
+            lines.append("- dataset mapping looks usable")
+            lines.append("")
+
+        lines.append("Stored analysis config:")
+        if analysis_cfg:
+            tw = analysis_cfg.get("time_window", {})
+            proc = analysis_cfg.get("processing", {})
+            speed = analysis_cfg.get("speed_source", {})
+
+            lines.append(
+                f"- time window: mode={tw.get('mode')} start={tw.get('start_s')} end={tw.get('end_s')}"
+            )
+            lines.append(
+                f"- processing: target_fs={proc.get('target_fs')} dt={proc.get('dt')} overlap={proc.get('overlap')}"
+            )
+            lines.append(
+                f"- speed source: signal={speed.get('signal_key')} mode={speed.get('mode')} "
+                f"fs_override={speed.get('fs_override')} ppr={speed.get('pulses_per_rev')} "
+                f"threshold={speed.get('ttl_threshold')} edge={speed.get('edge')} "
+                f"min_pulse_distance_s={speed.get('min_pulse_distance_s')} "
+                f"smooth_window={speed.get('smooth_window')}"
+            )
+        else:
+            lines.append("- none")
+        lines.append("")
+
+        lines.append("Tacho:")
+        if mapped["tacho"]:
+            for ch in mapped["tacho"]:
+                lines.append(
+                    f"- {ch['signal_key']} | {ch['name']} | unit={ch['unit']} | fs={ch['fs']}"
+                )
+        else:
+            lines.append("- none")
+
+        lines.append("")
+        lines.append("Accelerometers:")
+        if mapped["acc"]:
+            for ch in mapped["acc"]:
+                lines.append(
+                    f"- {ch['signal_key']} | {ch['name']} | "
+                    f"group={ch['group'] or '-'} | axis={ch['axis'] or '-'} | "
+                    f"unit={ch['unit']} | fs={ch['fs']}"
+                )
+        else:
+            lines.append("- none")
+
+        lines.append("")
+        lines.append("Microphones:")
+        if mapped["mic"]:
+            for ch in mapped["mic"]:
+                lines.append(
+                    f"- {ch['signal_key']} | {ch['name']} | "
+                    f"group={ch['group'] or '-'} | axis={ch['axis'] or '-'} | "
+                    f"unit={ch['unit']} | fs={ch['fs']}"
+                )
+        else:
+            lines.append("- none")
+
+        lines.append("")
+        lines.append("Other:")
+        if mapped["other"]:
+            for ch in mapped["other"]:
+                lines.append(
+                    f"- {ch['signal_key']} | {ch['name']} | role=other | "
+                    f"group={ch['group'] or '-'} | axis={ch['axis'] or '-'}"
+                )
+        else:
+            lines.append("- none")
+
+        self.analysis_summary.setPlainText("\n".join(lines))
+
+    # =========================================================
+    # EVENTS
+    # =========================================================
+
+    def _on_dataset_selected(self, current, _):
+        if not current:
+            return
+
+        self.state.current_dataset_id = current.data(Qt.UserRole)
+        self._refresh_signals()
+        self._refresh_mapping_tab()
+        self._refresh_analysis_tab()
+        self._refresh_results_tab()
+
+    def _on_signal_selected(self, current, _):
+        if not current:
+            return
+
+        ds = self._get_current_dataset()
+        if not ds:
+            return
+
+        key = current.data(Qt.UserRole)
+        sig = ds["raw"].signals[key]
+
+        self._plot(sig, key)
+        self._show_info(sig, signal_key=key, dataset_name=ds["name"])
+
+    def _on_mapping_dataset_changed(self, index: int) -> None:
+        dataset_id = self.mapping_dataset_combo.currentData()
+        if dataset_id is None:
+            return
+
+        self.state.current_dataset_id = dataset_id
+        self._refresh_datasets()
+        self._refresh_signals()
+        self._populate_mapping_table()
+        self._refresh_mapping_preview()
+        self._refresh_analysis_tab()
+        self._refresh_results_tab()
+
+    def _on_analysis_dataset_changed(self, index: int) -> None:
+        dataset_id = self.analysis_dataset_combo.currentData()
+        if dataset_id is None:
+            return
+
+        self.state.current_dataset_id = dataset_id
+        self._refresh_datasets()
+        self._refresh_signals()
+        self._refresh_mapping_tab()
+        self._refresh_analysis_tab()
+        self._refresh_results_tab()
+
+    def _on_speed_mode_changed(self, index: int) -> None:
+        self._update_speed_mode_fields()
+
+    def _apply_mapping_table(self) -> None:
+        ds = self._get_current_dataset()
+        if not ds:
+            return
+
+        for row in range(self.mapping_table.rowCount()):
+            signal_key = self.mapping_table.item(row, 0).text()
+
+            role_combo = self.mapping_table.cellWidget(row, 2)
+            group_combo = self.mapping_table.cellWidget(row, 3)
+            axis_combo = self.mapping_table.cellWidget(row, 4)
+
+            ds["assignments"][signal_key] = {
+                "role": role_combo.currentText().strip(),
+                "group": group_combo.currentText().strip(),
+                "axis": axis_combo.currentText().strip(),
+            }
+
+        self._refresh_mapping_preview()
+        self._refresh_analysis_tab()
+
+        QMessageBox.information(
+            self,
+            "Mapping saved",
+            f"Mapping updated for dataset '{ds['name']}'.",
+        )
+
+    # =========================================================
+    # ANALYSIS CONFIG
+    # =========================================================
+
+    def _parse_float_or_none(self, widget: QLineEdit):
+        text = widget.text().strip()
+        if text == "":
+            return None
+        return float(text)
+
+    def _populate_speed_signal_combo(self, dataset: dict | None) -> None:
+        self.analysis_speed_signal.blockSignals(True)
+        self.analysis_speed_signal.clear()
+        self.analysis_speed_signal.addItem("<none>", None)
+
+        if dataset:
+            mapped = collect_mapped_channels(dataset)
+            tacho_candidates = mapped["tacho"]
+
+            for ch in tacho_candidates:
+                label = f"{ch['signal_key']} | {ch['name']}"
+                self.analysis_speed_signal.addItem(label, ch["signal_key"])
+
+        self.analysis_speed_signal.blockSignals(False)
+
+    def _update_speed_mode_fields(self) -> None:
+        mode = self.analysis_speed_mode.currentData()
+        is_ttl = mode == "ttl_pulse"
+
+        self.analysis_pulses_per_rev.setEnabled(is_ttl)
+        self.analysis_ttl_threshold.setEnabled(is_ttl)
+        self.analysis_ttl_edge.setEnabled(is_ttl)
+        self.analysis_ttl_min_pulse_distance.setEnabled(is_ttl)
+        self.analysis_ttl_smooth_window.setEnabled(is_ttl)
+
+    def _store_analysis_config(self) -> None:
+        ds = self._get_current_dataset()
+        if not ds:
+            QMessageBox.information(self, "Analysis config", "No dataset selected.")
+            return
+
+        try:
+            t_start = self._parse_float_or_none(self.analysis_t_start)
+            t_end = self._parse_float_or_none(self.analysis_t_end)
+            target_fs = float(self.analysis_target_fs.text().strip())
+            dt = float(self.analysis_dt.text().strip())
+            overlap = float(self.analysis_overlap.text().strip())
+
+            speed_signal_key = self.analysis_speed_signal.currentData()
+            speed_mode = self.analysis_speed_mode.currentData()
+            speed_fs_override = self._parse_float_or_none(self.analysis_speed_fs_override)
+            pulses_per_rev = self._parse_float_or_none(self.analysis_pulses_per_rev)
+            ttl_threshold = self._parse_float_or_none(self.analysis_ttl_threshold)
+            ttl_edge = self.analysis_ttl_edge.currentText().strip()
+            ttl_min_pulse_distance_s = self._parse_float_or_none(self.analysis_ttl_min_pulse_distance)
+
+            smooth_text = self.analysis_ttl_smooth_window.text().strip()
+            ttl_smooth_window = 1 if smooth_text == "" else int(smooth_text)
+        except ValueError as exc:
+            QMessageBox.critical(
+                self,
+                "Invalid parameters",
+                f"One or more analysis parameters are not valid numbers.\n\n{exc}",
+            )
+            return
+
+        errors = validate_manual_time_window(t_start, t_end)
+
+        if target_fs <= 0:
+            errors.append("Target fs must be > 0.")
+        if dt <= 0:
+            errors.append("dt must be > 0.")
+        if not (0 <= overlap < 1):
+            errors.append("Overlap must be in [0, 1).")
+
+        errors.extend(
+            validate_speed_source_config(
+                speed_signal_key=speed_signal_key,
+                speed_mode=speed_mode,
+                speed_fs_override=speed_fs_override,
+                pulses_per_rev=pulses_per_rev,
+                ttl_threshold=ttl_threshold,
+                ttl_edge=ttl_edge,
+                ttl_min_pulse_distance_s=ttl_min_pulse_distance_s,
+                ttl_smooth_window=ttl_smooth_window,
+            )
+        )
+
+        if errors:
+            QMessageBox.critical(
+                self,
+                "Invalid analysis config",
+                "\n".join(f"- {err}" for err in errors),
+            )
+            return
+
+        self.state.analysis_config[ds["id"]] = build_dataset_analysis_config(
+            dataset_id=ds["id"],
+            t_start=t_start,
+            t_end=t_end,
+            target_fs=target_fs,
+            dt=dt,
+            overlap=overlap,
+            speed_signal_key=speed_signal_key,
+            speed_mode=speed_mode,
+            speed_fs_override=speed_fs_override,
+            pulses_per_rev=pulses_per_rev,
+            ttl_threshold=ttl_threshold,
+            ttl_edge=ttl_edge,
+            ttl_min_pulse_distance_s=ttl_min_pulse_distance_s,
+            ttl_smooth_window=ttl_smooth_window,
+        )
+
+        self._refresh_analysis_tab()
+
+        QMessageBox.information(
+            self,
+            "Analysis config saved",
+            f"Analysis configuration stored for dataset '{ds['name']}'.",
+        )
+
+    def _load_analysis_fields_from_state(self, dataset: dict | None) -> None:
+        if not dataset:
+            self.analysis_t_start.setText("")
+            self.analysis_t_end.setText("")
+            self.analysis_target_fs.setText("25600")
+            self.analysis_dt.setText("0.4")
+            self.analysis_overlap.setText("0.5")
+            self.analysis_speed_signal.setCurrentIndex(0)
+            self.analysis_speed_mode.setCurrentIndex(0)
+            self.analysis_speed_fs_override.setText("")
+            self.analysis_pulses_per_rev.setText("")
+            self.analysis_ttl_threshold.setText("2.5")
+            self.analysis_ttl_edge.setCurrentText("rising")
+            self.analysis_ttl_min_pulse_distance.setText("")
+            self.analysis_ttl_smooth_window.setText("1")
+            return
+
+        cfg = self.state.analysis_config.get(dataset["id"])
+        if not cfg:
+            self.analysis_t_start.setText("")
+            self.analysis_t_end.setText("")
+            self.analysis_target_fs.setText("25600")
+            self.analysis_dt.setText("0.4")
+            self.analysis_overlap.setText("0.5")
+            self._prefill_speed_signal_from_mapping(dataset)
+            self.analysis_speed_mode.setCurrentIndex(0)
+            self.analysis_speed_fs_override.setText("")
+            self.analysis_pulses_per_rev.setText("")
+            self.analysis_ttl_threshold.setText("2.5")
+            self.analysis_ttl_edge.setCurrentText("rising")
+            self.analysis_ttl_min_pulse_distance.setText("")
+            self.analysis_ttl_smooth_window.setText("1")
+            return
+
+        tw = cfg.get("time_window", {})
+        proc = cfg.get("processing", {})
+        speed = cfg.get("speed_source", {})
+
+        self.analysis_t_start.setText("" if tw.get("start_s") is None else str(tw.get("start_s")))
+        self.analysis_t_end.setText("" if tw.get("end_s") is None else str(tw.get("end_s")))
+        self.analysis_target_fs.setText(str(proc.get("target_fs", 25600)))
+        self.analysis_dt.setText(str(proc.get("dt", 0.4)))
+        self.analysis_overlap.setText(str(proc.get("overlap", 0.5)))
+
+        signal_key = speed.get("signal_key")
+        idx = self.analysis_speed_signal.findData(signal_key)
+        self.analysis_speed_signal.setCurrentIndex(0 if idx < 0 else idx)
+
+        mode = speed.get("mode", "rpm_direct")
+        mode_idx = self.analysis_speed_mode.findData(mode)
+        self.analysis_speed_mode.setCurrentIndex(0 if mode_idx < 0 else mode_idx)
+
+        self.analysis_speed_fs_override.setText(
+            "" if speed.get("fs_override") is None else str(speed.get("fs_override"))
+        )
+        self.analysis_pulses_per_rev.setText(
+            "" if speed.get("pulses_per_rev") is None else str(speed.get("pulses_per_rev"))
+        )
+        self.analysis_ttl_threshold.setText(
+            "2.5" if speed.get("ttl_threshold") is None else str(speed.get("ttl_threshold"))
+        )
+        self.analysis_ttl_edge.setCurrentText(speed.get("edge", "rising"))
+        self.analysis_ttl_min_pulse_distance.setText(
+            "" if speed.get("min_pulse_distance_s") is None else str(speed.get("min_pulse_distance_s"))
+        )
+        self.analysis_ttl_smooth_window.setText(str(speed.get("smooth_window", 1)))
+
+    def _prefill_speed_signal_from_mapping(self, dataset: dict) -> None:
+        mapped = collect_mapped_channels(dataset)
+        if len(mapped["tacho"]) == 1:
+            signal_key = mapped["tacho"][0]["signal_key"]
+            idx = self.analysis_speed_signal.findData(signal_key)
+            self.analysis_speed_signal.setCurrentIndex(0 if idx < 0 else idx)
+        else:
+            self.analysis_speed_signal.setCurrentIndex(0)
+
+    # =========================================================
+    # PLOT + DETAILS
+    # =========================================================
+
+    def _plot(self, sig, signal_key=None):
+        y = sig.samples
+        has_time = getattr(sig, "time", None) is not None
+        x = sig.time if has_time else np.arange(len(y))
+
+        self.figure.clear()
+        ax = self.figure.add_subplot(111)
+        ax.plot(x, y, linewidth=0.8)
+        ax.set_title(getattr(sig, "name", signal_key if signal_key else "Signal"))
+        ax.set_xlabel("Time [s]" if has_time else "Samples")
+        ax.set_ylabel(getattr(sig, "unit", "Amplitude") or "Amplitude")
+        ax.grid(True)
+        self.canvas.draw()
+
+    def _show_info(self, sig, signal_key=None, dataset_name=None):
+        inferred_fs = None
+        if hasattr(sig, "inferred_fs_from_time"):
+            try:
+                inferred_fs = sig.inferred_fs_from_time()
+            except Exception:
+                inferred_fs = None
+
+        lines = []
+
+        if dataset_name is not None:
+            lines.append(f"Dataset: {dataset_name}")
+        if signal_key is not None:
+            lines.append(f"Signal key: {signal_key}")
+
+        lines.append(f"Name: {getattr(sig, 'name', '')}")
+        lines.append(f"Samples: {len(sig.samples)}")
+        lines.append(f"Unit: {getattr(sig, 'unit', '')}")
+        lines.append(f"fs (declared): {getattr(sig, 'fs', None)}")
+        lines.append(f"fs (inferred): {inferred_fs}")
+        lines.append(f"Has time vector: {getattr(sig, 'time', None) is not None}")
+
+        if len(sig.samples) > 0:
+            lines.extend([
+                "",
+                "Sample stats:",
+                f"min = {np.min(sig.samples):.6g}",
+                f"max = {np.max(sig.samples):.6g}",
+                f"mean = {np.mean(sig.samples):.6g}",
+            ])
+
+        self.details.setPlainText("\n".join(lines))
+
+    # =========================================================
+    # HELPERS
+    # =========================================================
+
+    def _get_current_dataset(self):
+        for ds in self.state.datasets:
+            if ds["id"] == self.state.current_dataset_id:
+                return ds
+        return None
+    
+
+    def _preview_rpm(self) -> None:
+        ds = self._get_current_dataset()
+        if not ds:
+            QMessageBox.warning(self, "RPM preview", "No dataset selected")
+            return
+
+        cfg = self.state.analysis_config.get(ds["id"])
+        if not cfg:
+            QMessageBox.warning(self, "RPM preview", "No analysis config found")
+            return
+
+        try:
+            from app.workflows.analysis_input_builder import _extract_speed_from_config
+
+            speed = _extract_speed_from_config(ds, cfg)
+
+            rpm = speed["samples"]
+            t = speed["time"]
+
+        except Exception as exc:
+            QMessageBox.critical(self, "RPM preview error", str(exc))
+            return
+
+        # ---- plot window ----
+        win = QWidget()
+        win.setWindowTitle("RPM preview")
+        layout = QVBoxLayout(win)
+
+        fig = Figure(figsize=(6, 4))
+        canvas = FigureCanvas(fig)
+        ax = fig.add_subplot(111)
+
+        ax.plot(t, rpm)
+
+        # --- vertical lines for selected time window ---
+        tw = cfg.get("time_window", {})
+
+        start_s = tw.get("start_s")
+        end_s = tw.get("end_s")
+
+        if start_s is not None:
+            ax.axvline(
+                start_s,
+                color="green",
+                linestyle="--",
+                linewidth=2,
+                label="Start"
+            )
+
+        if end_s is not None:
+            ax.axvline(
+                end_s,
+                color="red",
+                linestyle="--",
+                linewidth=2,
+                label="End"
+            )
+
+        ax.set_title("RPM vs Time")
+        ax.set_xlabel("Time [s]")
+        ax.set_ylabel("RPM")
+        ax.grid(True)
+
+        if start_s is not None or end_s is not None:
+            ax.legend()
+
+        layout.addWidget(canvas)
+
+        win.resize(800, 500)
+        win.show()
+
+        # importante per evitare garbage collection
+        self._rpm_windows = getattr(self, "_rpm_windows", [])
+        self._rpm_windows.append(win)
+
+
+
+    def _run_stft_preview(self) -> None:
+        dataset_id = self.results_dataset_combo.currentData()
+        if dataset_id is None:
+            QMessageBox.warning(self, "STFT", "No dataset selected")
+            return
+
+        ds = None
+        for dataset in self.state.datasets:
+            if dataset["id"] == dataset_id:
+                ds = dataset
+                break
+
+        if ds is None:
+            QMessageBox.warning(self, "STFT", "Dataset not found")
+            return
+
+        cfg = self.state.analysis_config.get(ds["id"])
+        if not cfg:
+            QMessageBox.warning(self, "STFT", "No analysis config stored for this dataset")
+            return
+
+        try:
+            channel_type = self.results_channel_type_combo.currentText()
+            selected = self.results_channel_combo.currentData()
+            limits = self._read_results_limits()
+
+            if selected == "all":
+                outs = run_stft_for_all_channels(
+                    dataset=ds,
+                    dataset_cfg=cfg,
+                    channel_type=channel_type,
+                )
+            else:
+                if selected is None:
+                    QMessageBox.warning(self, "STFT", "No channel selected")
+                    return
+
+                outs = [
+                    run_stft_for_channel(
+                        dataset=ds,
+                        dataset_cfg=cfg,
+                        channel_type=channel_type,
+                        channel_index=int(selected),
+                    )
+                ]
+
+        except Exception as exc:
+            QMessageBox.critical(self, "STFT error", str(exc))
+            return
+
+        self._plot_stft_results(outs, limits)
+
+    def _plot_stft_results(self, outs: list[dict], limits: dict) -> None:
+        if not outs:
+            QMessageBox.warning(self, "STFT", "No STFT results to plot")
+            return
+
+        self.results_figure.clear()
+
+        n = len(outs)
+
+        if n == 1:
+            ncols = 1
+        elif n <= 4:
+            ncols = 2
+        else:
+            ncols = 3
+
+        nrows = int(np.ceil(n / ncols))
+
+        axes = []
+        for i, out in enumerate(outs):
+            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
+            axes.append(ax)
+
+            f = out["f"]
+            rpm = out["rpm_stft"]
+            S = out["S"]
+            ch = out["channel_info"]
+
+            mesh = ax.pcolormesh(
+                f,
+                rpm,
+                S.T,
+                shading="auto",
+                vmin=limits["amp_min"],
+                vmax=limits["amp_max"],
+            )
+
+            ax.set_title(f"{ch['signal_key']} | {ch['name']}")
+            ax.set_ylabel("RPM")
+
+            if limits["freq_min"] is not None or limits["freq_max"] is not None:
+                ax.set_xlim(
+                    left=limits["freq_min"] if limits["freq_min"] is not None else np.nanmin(f),
+                    right=limits["freq_max"] if limits["freq_max"] is not None else np.nanmax(f),
+                )
+
+            if limits["rpm_min"] is not None or limits["rpm_max"] is not None:
+                ax.set_ylim(
+                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(rpm),
+                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(rpm),
+                )
+
+            cbar = self.results_figure.colorbar(mesh, ax=ax)
+            cbar.set_label(out.get("amplitude_label", "Amplitude"))
+
+        axes[-1].set_xlabel("Frequency [Hz]")
+
+        self.results_figure.tight_layout()
+        self.results_canvas.draw()
+        
+
+        lines = [
+            f"STFT completed",
+            f"Channels plotted: {n}",
+            "",
+        ]
+
+        for out in outs:
+            ch = out["channel_info"]
+            S = out["S"]
+            lines.extend([
+                f"Signal key: {ch['signal_key']}",
+                f"Name: {ch['name']}",
+                f"Type: {ch['channel_type']}",
+                f"Unit: {ch['unit']}",
+                f"Group: {ch['group']}",
+                f"Axis: {ch['axis']}",
+                f"Scaling: {out.get('scaling')}",
+                f"Amplitude label: {out.get('amplitude_label')}",
+                f"STFT shape: {S.shape}",
+                "",
+            ])
+
+        self.results_info.setPlainText("\n".join(lines))
+        self.results_status.setText("STFT completed")

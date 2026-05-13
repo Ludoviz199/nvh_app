@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "current_dataset_id": "29d535d7-9f6b-462d-9302-6f0ead769e6e",
+  "analysis_config": {},
+  "datasets": [
+    {
+      "id": "29d535d7-9f6b-462d-9302-6f0ead769e6e",
+      "name": "test_1_2",
+      "source_path": "C:\\Users\\LZanellati\\nvh_app\\FN115000-04_SN92527_NORM_road_5t_Para-100_vw_02.mat",
+      "format_name": "mat",
+      "tags": [],
+      "assignments": {
+        "Signal_00": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_01": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_02": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_03": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_04": {
+          "role": "acc",
+          "group": "gearbox",
+          "axis": ""
+        },
+        "Signal_05": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_06": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_07": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_08": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_09": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_10": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_11": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_12": {
+          "role": "tacho",
+          "group": "",
+          "axis": ""
+        }
+      }
+    }
+  ]
+}
