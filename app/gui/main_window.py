@@ -293,10 +293,15 @@ class MainWindow(QMainWindow):
         self.results_channel_type_combo.currentIndexChanged.connect(self._refresh_results_channel_combo)
 
         self.results_channel_combo = QComboBox()
+        self.results_y_axis_combo = QComboBox()
+        self.results_y_axis_combo.addItem("RPM", "rpm")
+        self.results_y_axis_combo.addItem("Time", "time")
 
         self.btn_run_stft = QPushButton("Run STFT")
         self.btn_run_stft.clicked.connect(self._run_stft_preview)
 
+        top_bar.addWidget(QLabel("Y axis:"))
+        top_bar.addWidget(self.results_y_axis_combo)
         top_bar.addWidget(QLabel("Dataset:"))
         top_bar.addWidget(self.results_dataset_combo)
         top_bar.addWidget(QLabel("Channel type:"))
@@ -315,9 +320,9 @@ class MainWindow(QMainWindow):
         self.results_amp_min = QLineEdit()
         self.results_amp_max = QLineEdit()
 
-        limits_bar.addWidget(QLabel("RPM min"))
+        limits_bar.addWidget(QLabel("Y min"))
         limits_bar.addWidget(self.results_rpm_min)
-        limits_bar.addWidget(QLabel("RPM max"))
+        limits_bar.addWidget(QLabel("Y max"))
         limits_bar.addWidget(self.results_rpm_max)
         limits_bar.addWidget(QLabel("Freq min [Hz]"))
         limits_bar.addWidget(self.results_freq_min)
@@ -1269,12 +1274,14 @@ class MainWindow(QMainWindow):
             channel_type = self.results_channel_type_combo.currentText()
             selected = self.results_channel_combo.currentData()
             limits = self._read_results_limits()
+            y_axis_mode = self.results_y_axis_combo.currentData()
 
             if selected == "all":
                 outs = run_stft_for_all_channels(
                     dataset=ds,
                     dataset_cfg=cfg,
                     channel_type=channel_type,
+                    y_axis_mode=y_axis_mode,
                 )
             else:
                 if selected is None:
@@ -1287,6 +1294,7 @@ class MainWindow(QMainWindow):
                         dataset_cfg=cfg,
                         channel_type=channel_type,
                         channel_index=int(selected),
+                        y_axis_mode=y_axis_mode,
                     )
                 ]
 
@@ -1320,21 +1328,23 @@ class MainWindow(QMainWindow):
             axes.append(ax)
 
             f = out["f"]
-            rpm = out["rpm_stft"]
+            y_axis = out["y_axis"]
+            y_label = out.get("y_axis_label", "Y")
             S = out["S"]
             ch = out["channel_info"]
 
             mesh = ax.pcolormesh(
                 f,
-                rpm,
-                S.T,
+                y_axis,
+                S,
                 shading="auto",
+                cmap="jet",
                 vmin=limits["amp_min"],
                 vmax=limits["amp_max"],
             )
 
             ax.set_title(f"{ch['signal_key']} | {ch['name']}")
-            ax.set_ylabel("RPM")
+            ax.set_ylabel(y_label)
 
             if limits["freq_min"] is not None or limits["freq_max"] is not None:
                 ax.set_xlim(
@@ -1344,8 +1354,8 @@ class MainWindow(QMainWindow):
 
             if limits["rpm_min"] is not None or limits["rpm_max"] is not None:
                 ax.set_ylim(
-                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(rpm),
-                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(rpm),
+                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(y_axis),
+                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(y_axis),
                 )
 
             cbar = self.results_figure.colorbar(mesh, ax=ax)
@@ -1374,6 +1384,7 @@ class MainWindow(QMainWindow):
                 f"Group: {ch['group']}",
                 f"Axis: {ch['axis']}",
                 f"Scaling: {out.get('scaling')}",
+                f"Y axis: {out.get('y_axis_label')}",
                 f"Amplitude label: {out.get('amplitude_label')}",
                 f"STFT shape: {S.shape}",
                 "",
