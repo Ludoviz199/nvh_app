@@ -57,6 +57,7 @@ from app.workflows.order_cut_runner import (
 )
 
 from app.workflows.compare_order_cut import run_compare_order_cut
+from app.workflows.compare_stft import run_compare_stft
 
 ROLE_OPTIONS = ["", "tacho", "acc", "mic", "other"]
 GROUP_OPTIONS = ["", "gearbox", "motor", "housing", "acoustic", "generic"]
@@ -301,29 +302,22 @@ class MainWindow(QMainWindow):
         top_bar = QHBoxLayout()
 
         self.results_dataset_combo = QComboBox()
+        self.results_dataset_combo.setMinimumWidth(360)
 
         self.results_channel_type_combo = QComboBox()
         self.results_channel_type_combo.addItems(["acc", "mic", "other"])
+
         self.results_channel_type_combo.currentIndexChanged.connect(
             self._refresh_results_channel_combo
         )
 
         self.results_channel_combo = QComboBox()
+        self.results_channel_combo.setMinimumWidth(360)
 
         self.results_y_axis_combo = QComboBox()
         self.results_y_axis_combo.addItem("RPM", "rpm")
         self.results_y_axis_combo.addItem("Time", "time")
-
-        self.btn_run_stft = QPushButton("Run STFT")
-        self.btn_run_stft.clicked.connect(self._run_stft_preview)
-
-        self.btn_run_order_cut = QPushButton("Run Order Cut")
-        self.btn_run_order_cut.clicked.connect(self._run_order_cut_preview)
-
-        self.btn_compare_order_cut = QPushButton("Compare Order Cut")
-        self.btn_compare_order_cut.clicked.connect(self._run_compare_order_cut)
-
-        top_bar.addWidget(self.btn_compare_order_cut)
+        self.results_y_axis_combo.addItem("Frequency", "frequency")
 
         self.btn_export_last_results = QPushButton("Export last results")
         self.btn_export_last_results.clicked.connect(self._export_last_results)
@@ -336,15 +330,35 @@ class MainWindow(QMainWindow):
 
         top_bar.addWidget(QLabel("Channel:"))
         top_bar.addWidget(self.results_channel_combo)
-
         top_bar.addWidget(QLabel("Y axis:"))
         top_bar.addWidget(self.results_y_axis_combo)
 
-        top_bar.addWidget(self.btn_run_stft)
-        top_bar.addWidget(self.btn_run_order_cut)
-        top_bar.addWidget(self.btn_export_last_results)
-        top_bar.addStretch()
+        self.btn_compare_stft = QPushButton("Compare STFT")
+        self.btn_compare_stft.clicked.connect(self._run_compare_stft)
+        self.btn_run_stft = QPushButton("Run STFT")
+        self.btn_run_stft.clicked.connect(self._run_stft_preview)
 
+        self.btn_run_order_cut = QPushButton("Run Order Cut")
+        self.btn_run_order_cut.clicked.connect(self._run_order_cut_preview)
+
+        self.btn_compare_order_cut = QPushButton("Compare Order Cut")
+        self.btn_compare_order_cut.clicked.connect(self._run_compare_order_cut)
+        
+        self.btn_save_current_figure = QPushButton("Save figure")
+        self.btn_save_current_figure.clicked.connect(self._save_current_figure)
+
+        top_bar.addStretch()
+        # =====================================================
+        action_bar = QHBoxLayout()
+
+        action_bar.addWidget(self.btn_run_stft)
+        action_bar.addWidget(self.btn_run_order_cut)
+        action_bar.addWidget(self.btn_compare_stft)
+        action_bar.addWidget(self.btn_compare_order_cut)
+        action_bar.addWidget(self.btn_export_last_results)
+        action_bar.addWidget(self.btn_save_current_figure)
+
+        action_bar.addStretch()
         # =====================================================
         # ORDER / OVERLAY BAR
         # =====================================================
@@ -394,8 +408,7 @@ class MainWindow(QMainWindow):
         limits_bar.addWidget(QLabel("Freq max [Hz]"))
         limits_bar.addWidget(self.results_freq_max)
 
-        limits_bar.addWidget(QLabel("Color mode"))
-        limits_bar.addWidget(self.results_color_mode_combo)
+        
 
         limits_bar.addWidget(QLabel("Amp min"))
         limits_bar.addWidget(self.results_amp_min)
@@ -403,6 +416,8 @@ class MainWindow(QMainWindow):
         limits_bar.addWidget(QLabel("Amp max"))
         limits_bar.addWidget(self.results_amp_max)
 
+        limits_bar.addWidget(QLabel("Color mode"))
+        limits_bar.addWidget(self.results_color_mode_combo)
         # =====================================================
         # ORDER CUT LIMITS BAR
         # =====================================================
@@ -439,6 +454,7 @@ class MainWindow(QMainWindow):
         self.results_info.setReadOnly(True)
 
         layout.addLayout(top_bar)
+        layout.addLayout(action_bar)
         layout.addLayout(order_bar)
         layout.addLayout(limits_bar)
         layout.addLayout(order_limits_bar)
@@ -1642,7 +1658,12 @@ class MainWindow(QMainWindow):
         nrows = int(np.ceil(n / ncols))
 
         amplitude_label = "Amplitude"
-        x_label = "RPM" if y_axis_mode == "rpm" else "Time [s]"
+        if y_axis_mode == "rpm":
+            x_label = "RPM"
+        elif y_axis_mode == "time":
+            x_label = "Time [s]"
+        else:
+            x_label = "Frequency [Hz]"
 
         for i, out in enumerate(outs):
             ch = out["channel_info"]
@@ -1831,62 +1852,137 @@ class MainWindow(QMainWindow):
                             ])
 
 
-    def _run_compare_order_cut(self) -> None:
-        try:
-            channel_type = self.results_channel_type_combo.currentText()
-            selected = self.results_channel_combo.currentData()
-
-            if selected is None or selected == "all":
-                QMessageBox.warning(
-                    self,
-                    "Compare Order Cut",
-                    "Select one reference channel, not ALL."
-                )
-                return
-
-            orders = parse_orders(self.results_orders.text())
-            bandwidth_order = float(self.results_order_bandwidth.text().strip())
-            y_axis_mode = self.results_y_axis_combo.currentData()
-            limits = self._read_order_cut_limits()
-
-            outs = run_compare_order_cut(
-                datasets=self.state.datasets,
-                analysis_config=self.state.analysis_config,
-                channel_type=channel_type,
-                reference_channel_index=int(selected),
-                orders=orders,
-                bandwidth_order=bandwidth_order,
-            )
-
-            if not outs:
-                QMessageBox.warning(
-                    self,
-                    "Compare Order Cut",
-                    "No matching datasets/channels found."
-                )
-                return
-
-        except Exception as exc:
-            QMessageBox.critical(self, "Compare Order Cut error", str(exc))
+    def _plot_order_cut_results(self, outs: list[dict], y_axis_mode: str, limits: dict) -> None:
+        if not outs:
+            QMessageBox.warning(self, "Order Cut", "No results to plot")
             return
 
-        self._plot_compare_order_cut_results(outs, y_axis_mode, limits)
+        self.results_figure.clear()
+
+        n = len(outs)
+
+        if n == 1:
+            ncols = 1
+        elif n <= 4:
+            ncols = 2
+        else:
+            ncols = 3
+
+        nrows = int(np.ceil(n / ncols))
+
+        amplitude_label = "Amplitude"
+
+        if y_axis_mode == "rpm":
+            x_label = "RPM"
+        elif y_axis_mode == "time":
+            x_label = "Time [s]"
+        elif y_axis_mode == "frequency":
+            x_label = "Frequency [Hz]"
+        else:
+            x_label = "RPM"
+
+        for i, out in enumerate(outs):
+            ch = out["channel_info"]
+            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
+
+            for order_result in out["orders"]:
+                if y_axis_mode == "time":
+                    x = order_result["x_time"]
+                elif y_axis_mode == "frequency":
+                    x = order_result["order"] * order_result["x_rpm"] / 60.0
+                else:
+                    x = order_result["x_rpm"]
+
+                y = order_result["y"]
+                amplitude_label = order_result["amplitude_label"]
+
+                ax.plot(x, y, label=f"{order_result['order']:g}X")
+
+            ax.set_title(f"{ch['signal_key']} | {ch['name']}")
+            ax.set_xlabel(x_label)
+            ax.set_ylabel(amplitude_label)
+            ax.grid(True)
+            ax.legend(fontsize=8)
+
+            if limits["x_min"] is not None or limits["x_max"] is not None:
+                ax.set_xlim(
+                    left=limits["x_min"] if limits["x_min"] is not None else None,
+                    right=limits["x_max"] if limits["x_max"] is not None else None,
+                )
+
+            if limits["y_min"] is not None or limits["y_max"] is not None:
+                ax.set_ylim(
+                    bottom=limits["y_min"] if limits["y_min"] is not None else None,
+                    top=limits["y_max"] if limits["y_max"] is not None else None,
+                )
+
+        self.results_figure.tight_layout()
+        self.results_canvas.draw()
+
+        lines = [
+            "Order cut completed",
+            f"Channels plotted: {len(outs)}",
+            f"X axis: {x_label}",
+            "",
+        ]
+
+        for out in outs:
+            ch = out["channel_info"]
+            lines.extend([
+                f"Signal key: {ch['signal_key']}",
+                f"Name: {ch['name']}",
+                f"Type: {ch['channel_type']}",
+                f"Unit: {ch['unit']}",
+                f"Group: {ch['group']}",
+                f"Axis: {ch['axis']}",
+                "Orders:",
+            ])
+
+            for order_result in out["orders"]:
+                lines.append(
+                    f"- {order_result['order']:g}X | points={len(order_result['y'])} | scaling={order_result['scaling']}"
+                )
+
+            lines.append("")
+
+        self.results_info.setPlainText("\n".join(lines))
+        self.results_status.setText("Order cut completed")
+
+        self.state.last_results = {
+            "type": "order_cut",
+            "data": outs,
+            "x_axis_mode": y_axis_mode,
+        }
+
 
     def _plot_compare_order_cut_results(self, outs: list[dict], y_axis_mode: str, limits: dict) -> None:
         self.results_figure.clear()
 
         ax = self.results_figure.add_subplot(111)
 
-        x_label = "RPM" if y_axis_mode == "rpm" else "Time [s]"
+        if y_axis_mode == "rpm":
+            x_label = "RPM"
+        elif y_axis_mode == "time":
+            x_label = "Time [s]"
+        elif y_axis_mode == "frequency":
+            x_label = "Frequency [Hz]"
+        else:
+            x_label = "RPM"
+
         amplitude_label = "Amplitude"
 
         for out in outs:
             dataset_name = out.get("dataset_name", "dataset")
 
             for order_result in out["orders"]:
-                x = order_result["x_rpm"] if y_axis_mode == "rpm" else order_result["x_time"]
-                y = order_result["y"]
+                if y_axis_mode == "time":
+                    x = order_result["x_time"]
+                elif y_axis_mode == "frequency":
+                    x = order_result["order"] * order_result["x_rpm"] / 60.0
+                else:
+                    x = order_result["x_rpm"]
 
+                y = order_result["y"]
                 amplitude_label = order_result["amplitude_label"]
 
                 ax.plot(
@@ -1895,7 +1991,9 @@ class MainWindow(QMainWindow):
                     label=f"{dataset_name} - {order_result['order']:g}X",
                 )
 
-        ax.set_title("Compare Order Cut")
+        first_ch = outs[0]["channel_info"]
+        compare_title = f"{first_ch.get('group') or 'group'} {first_ch.get('axis') or ''}".strip()
+        ax.set_title(f"Compare Order Cut - {compare_title}")
         ax.set_xlabel(x_label)
         ax.set_ylabel(amplitude_label)
         ax.grid(True)
@@ -1942,4 +2040,195 @@ class MainWindow(QMainWindow):
             "type": "compare_order_cut",
             "data": outs,
             "x_axis_mode": y_axis_mode,
+        }
+
+
+    def _run_compare_order_cut(self) -> None:
+        try:
+            channel_type = self.results_channel_type_combo.currentText()
+            selected = self.results_channel_combo.currentData()
+
+            if selected is None or selected == "all":
+                QMessageBox.warning(
+                    self,
+                    "Compare Order Cut",
+                    "Select one reference channel, not ALL."
+                )
+                return
+
+            orders = parse_orders(self.results_orders.text())
+            bandwidth_order = float(self.results_order_bandwidth.text().strip())
+            y_axis_mode = self.results_y_axis_combo.currentData()
+            limits = self._read_order_cut_limits()
+
+            outs = run_compare_order_cut(
+                datasets=self.state.datasets,
+                analysis_config=self.state.analysis_config,
+                channel_type=channel_type,
+                reference_channel_index=int(selected),
+                orders=orders,
+                bandwidth_order=bandwidth_order,
+            )
+
+            if not outs:
+                QMessageBox.warning(
+                    self,
+                    "Compare Order Cut",
+                    "No matching datasets/channels found."
+                )
+                return
+
+        except Exception as exc:
+            QMessageBox.critical(self, "Compare Order Cut error", str(exc))
+            return
+
+        self._plot_compare_order_cut_results(outs, y_axis_mode, limits)
+
+
+
+    def _save_current_figure(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save current figure",
+            "",
+            "PNG files (*.png);;JPEG files (*.jpg);;PDF files (*.pdf);;SVG files (*.svg)",
+        )
+
+        if not path:
+            return
+
+        try:
+            self.results_figure.savefig(path, dpi=300, bbox_inches="tight")
+        except Exception as exc:
+            QMessageBox.critical(self, "Save figure error", str(exc))
+            return
+
+        QMessageBox.information(self, "Save figure", f"Figure saved to:\n{path}")
+
+    def _run_compare_stft(self) -> None:
+        try:
+            channel_type = self.results_channel_type_combo.currentText()
+            selected = self.results_channel_combo.currentData()
+
+            if selected is None or selected == "all":
+                QMessageBox.warning(
+                    self,
+                    "Compare STFT",
+                    "Select one reference channel, not ALL."
+                )
+                return
+
+            y_axis_mode = self.results_y_axis_combo.currentData()
+            limits = self._read_results_limits()
+
+            outs = run_compare_stft(
+                datasets=self.state.datasets,
+                analysis_config=self.state.analysis_config,
+                channel_type=channel_type,
+                reference_channel_index=int(selected),
+                y_axis_mode=y_axis_mode,
+            )
+
+            if not outs:
+                QMessageBox.warning(
+                    self,
+                    "Compare STFT",
+                    "No matching datasets/channels found."
+                )
+                return
+
+        except Exception as exc:
+            QMessageBox.critical(self, "Compare STFT error", str(exc))
+            return
+
+        self._plot_compare_stft_results(outs, limits)
+
+    def _plot_compare_stft_results(self, outs: list[dict], limits: dict) -> None:
+        if not outs:
+            QMessageBox.warning(self, "Compare STFT", "No results to plot")
+            return
+
+        self.results_figure.clear()
+
+        n = len(outs)
+
+        if n == 1:
+            ncols = 1
+        elif n <= 4:
+            ncols = 2
+        else:
+            ncols = 3
+
+        nrows = int(np.ceil(n / ncols))
+
+        first_ch = outs[0]["channel_info"]
+        compare_title = f"{first_ch.get('group') or 'group'} {first_ch.get('axis') or ''}".strip()
+
+        color_mode = limits.get("color_mode", "full")
+
+        if color_mode == "manual":
+            global_vmin = limits["amp_min"]
+            global_vmax = limits["amp_max"]
+        elif color_mode == "p99":
+            all_values = np.concatenate([out["S"].ravel() for out in outs])
+            global_vmin = np.nanpercentile(all_values, 1)
+            global_vmax = np.nanpercentile(all_values, 99)
+        else:
+            all_values = np.concatenate([out["S"].ravel() for out in outs])
+            global_vmin = np.nanmin(all_values)
+            global_vmax = np.nanmax(all_values)
+
+        for i, out in enumerate(outs):
+            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
+
+            f = out["f"]
+            y_axis = out["y_axis"]
+            S = out["S"]
+            dataset_name = out.get("dataset_name", "dataset")
+
+            mesh = ax.pcolormesh(
+                f,
+                y_axis,
+                S,
+                shading="auto",
+                cmap="jet",
+                vmin=global_vmin,
+                vmax=global_vmax,
+            )
+
+            ax.set_title(dataset_name)
+            ax.set_xlabel("Frequency [Hz]")
+            ax.set_ylabel(out.get("y_axis_label", "Y"))
+
+            if limits["freq_min"] is not None or limits["freq_max"] is not None:
+                ax.set_xlim(
+                    left=limits["freq_min"] if limits["freq_min"] is not None else np.nanmin(f),
+                    right=limits["freq_max"] if limits["freq_max"] is not None else np.nanmax(f),
+                )
+
+            if limits["rpm_min"] is not None or limits["rpm_max"] is not None:
+                ax.set_ylim(
+                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(y_axis),
+                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(y_axis),
+                )
+
+            cbar = self.results_figure.colorbar(mesh, ax=ax)
+            cbar.set_label(out.get("amplitude_label", "Amplitude"))
+
+        self.results_figure.suptitle(f"Compare STFT - {compare_title}")
+        self.results_figure.tight_layout()
+        self.results_canvas.draw()
+
+        self.results_info.setPlainText(
+            "\n".join([
+                "Compare STFT completed",
+                f"Datasets compared: {len(outs)}",
+                f"Channel: {compare_title}",
+            ])
+        )
+        self.results_status.setText("Compare STFT completed")
+
+        self.state.last_results = {
+            "type": "compare_stft",
+            "data": outs,
         }

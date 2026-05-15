@@ -1,0 +1,202 @@
+{
+  "version": 1,
+  "current_dataset_id": "e8dc62c5-6426-41d9-813d-2722e3ab292a",
+  "analysis_config": {
+    "46d1b10c-1c66-4294-84b9-b2049ac378d4": {
+      "dataset_id": "46d1b10c-1c66-4294-84b9-b2049ac378d4",
+      "time_window": {
+        "mode": "manual",
+        "start_s": 0.0,
+        "end_s": 12.0
+      },
+      "processing": {
+        "target_fs": 6400.0,
+        "dt": 0.2,
+        "overlap": 0.75
+      },
+      "speed_source": {
+        "signal_key": "Signal_10",
+        "mode": "rpm_direct",
+        "fs_override": null,
+        "pulses_per_rev": null,
+        "ttl_threshold": 2.5,
+        "edge": "rising",
+        "min_pulse_distance_s": null,
+        "smooth_window": 1
+      }
+    },
+    "e8dc62c5-6426-41d9-813d-2722e3ab292a": {
+      "dataset_id": "e8dc62c5-6426-41d9-813d-2722e3ab292a",
+      "time_window": {
+        "mode": "manual",
+        "start_s": 0.0,
+        "end_s": 12.0
+      },
+      "processing": {
+        "target_fs": 6400.0,
+        "dt": 0.2,
+        "overlap": 0.75
+      },
+      "speed_source": {
+        "signal_key": "Signal_12",
+        "mode": "rpm_direct",
+        "fs_override": null,
+        "pulses_per_rev": null,
+        "ttl_threshold": 2.5,
+        "edge": "rising",
+        "min_pulse_distance_s": null,
+        "smooth_window": 1
+      }
+    }
+  },
+  "datasets": [
+    {
+      "id": "46d1b10c-1c66-4294-84b9-b2049ac378d4",
+      "name": "FN115000-04_SN92527_NORM_road_5t_Para-100_vw_02",
+      "source_path": "C:\\Users\\LZanellati\\nvh_app\\FN115000-04_SN92527_NORM_road_5t_Para-100_vw_02.mat",
+      "format_name": "mat",
+      "tags": [],
+      "assignments": {
+        "Signal_00": {
+          "role": "mic",
+          "group": "acoustic",
+          "axis": ""
+        },
+        "Signal_01": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_02": {
+          "role": "acc",
+          "group": "motor",
+          "axis": "z"
+        },
+        "Signal_03": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_04": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_05": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_06": {
+          "role": "acc",
+          "group": "gearbox",
+          "axis": "x"
+        },
+        "Signal_07": {
+          "role": "acc",
+          "group": "gearbox",
+          "axis": "y"
+        },
+        "Signal_08": {
+          "role": "acc",
+          "group": "gearbox",
+          "axis": "z"
+        },
+        "Signal_09": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_10": {
+          "role": "tacho",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_11": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_12": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        }
+      }
+    },
+    {
+      "id": "e8dc62c5-6426-41d9-813d-2722e3ab292a",
+      "name": "test",
+      "source_path": "C:\\Users\\LZanellati\\nvh_app\\FN115000-04_SN92527_NORM_road_5t_Para-100_vw_02.mat",
+      "format_name": "mat",
+      "tags": [],
+      "assignments": {
+        "Signal_00": {
+          "role": "mic",
+          "group": "acoustic",
+          "axis": ""
+        },
+        "Signal_01": {
+          "role": "acc",
+          "group": "motor",
+          "axis": "z"
+        },
+        "Signal_02": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_03": {
+          "role": "acc",
+          "group": "gearbox",
+          "axis": "x"
+        },
+        "Signal_04": {
+          "role": "acc",
+          "group": "gearbox",
+          "axis": "y"
+        },
+        "Signal_05": {
+          "role": "acc",
+          "group": "gearbox",
+          "axis": "z"
+        },
+        "Signal_06": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_07": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_08": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_09": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_10": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_11": {
+          "role": "",
+          "group": "",
+          "axis": ""
+        },
+        "Signal_12": {
+          "role": "tacho",
+          "group": "",
+          "axis": ""
+        }
+      }
+    }
+  ]
+}
