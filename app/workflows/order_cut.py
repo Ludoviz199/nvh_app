@@ -68,7 +68,7 @@ def _order_cut_core(
 
     f_raw = np.arange(0, n_window // 2) * fs / n_window
 
-    rms_matrix = np.zeros((n_segments, n_window))
+    rms_matrix = np.zeros((n_segments, n_window // 2))
     rms_matrix_2 = np.zeros((n_segments, n_window // 2))
 
     rpm_vector = np.zeros(n_segments)
@@ -87,7 +87,7 @@ def _order_cut_core(
         x_win = x_win * window
         fft_win = np.fft.fft(x_win)
 
-        rms_matrix[ind, :] = (aw**2 / n_window**2) * np.abs(fft_win) ** 2
+        rms_matrix[ind, :] = (aw**2 / n_window**2) * np.abs(fft_win[: n_window // 2]) ** 2
 
         rpm_vector[ind] = np.mean(rpm[idx_start:idx_end])
         speed_hz_vector[ind] = rpm_vector[ind] / 60.0
@@ -127,6 +127,7 @@ def order_cut_acc(
     order: float,
     bandwidth_order: float,
     time: np.ndarray | None = None,
+    unit: str | None = None,
 ) -> dict:
     core = _order_cut_core(
         x=x,
@@ -150,7 +151,7 @@ def order_cut_acc(
         "order": order,
         "bandwidth_order": bandwidth_order,
         "oc_vector": oc_vector,
-        "amplitude_label": "RMS [input unit]",
+        "amplitude_label": f"RMS [{unit or 'input unit'}]",
         "scaling": "rms",
     }
 
