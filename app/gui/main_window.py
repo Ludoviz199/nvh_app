@@ -60,9 +60,11 @@ from app.workflows.compare_order_cut import run_compare_order_cut
 from app.workflows.compare_stft import run_compare_stft
 
 from app.workflows.rms_band_runner import (
-    run_rms_band_for_channel,
-    run_rms_band_for_all_channels,
+    parse_rms_bands,
+    run_rms_bands_for_channel,
+    run_rms_bands_for_all_channels,
 )
+from app.workflows.compare_rms_band import run_compare_rms_bands
 
 ROLE_OPTIONS = ["", "tacho", "acc", "mic", "other"]
 GROUP_OPTIONS = ["", "gearbox", "motor", "housing", "acoustic", "generic"]
@@ -355,14 +357,18 @@ class MainWindow(QMainWindow):
         self.btn_run_rms_band = QPushButton("Run RMS Band")
         self.btn_run_rms_band.clicked.connect(self._run_rms_band_preview)
 
+        self.btn_compare_rms_band = QPushButton("Compare RMS Band")
+        self.btn_compare_rms_band.clicked.connect(self._run_compare_rms_band)
+
         top_bar.addStretch()
         # =====================================================
         action_bar = QHBoxLayout()
 
         action_bar.addWidget(self.btn_run_stft)
-        action_bar.addWidget(self.btn_run_order_cut)
         action_bar.addWidget(self.btn_run_rms_band)
+        action_bar.addWidget(self.btn_run_order_cut)
         action_bar.addWidget(self.btn_compare_stft)
+        action_bar.addWidget(self.btn_compare_rms_band)
         action_bar.addWidget(self.btn_compare_order_cut)
         action_bar.addWidget(self.btn_export_last_results)
         action_bar.addWidget(self.btn_save_current_figure)
@@ -376,8 +382,7 @@ class MainWindow(QMainWindow):
         self.results_orders = QLineEdit("1, 2, 3")
         self.results_order_bandwidth = QLineEdit("0.25")
         self.results_stft_overlay_orders = QLineEdit("1, 2, 3")
-        self.results_rms_fmin = QLineEdit("0")
-        self.results_rms_fmax = QLineEdit("1000")
+        self.results_rms_bands = QLineEdit("0-1000, 0-2500, 0-6400")
 
 
 
@@ -390,13 +395,8 @@ class MainWindow(QMainWindow):
         order_bar.addWidget(QLabel("STFT overlay orders:"))
         order_bar.addWidget(self.results_stft_overlay_orders)
 
-        order_bar.addWidget(QLabel("RMS fmin [Hz]:"))
-        order_bar.addWidget(self.results_rms_fmin)
-
-        order_bar.addWidget(QLabel("RMS fmax [Hz]:"))
-        order_bar.addWidget(self.results_rms_fmax)
-
-        
+        order_bar.addWidget(QLabel("RMS bands [Hz]:"))
+        order_bar.addWidget(self.results_rms_bands)
 
         order_bar.addStretch()
 
@@ -2281,18 +2281,16 @@ class MainWindow(QMainWindow):
             channel_type = self.results_channel_type_combo.currentText()
             selected = self.results_channel_combo.currentData()
 
-            fmin = float(self.results_rms_fmin.text().strip())
-            fmax = float(self.results_rms_fmax.text().strip())
+            bands = parse_rms_bands(self.results_rms_bands.text())
             y_axis_mode = self.results_y_axis_combo.currentData()
             limits = self._read_order_cut_limits()
 
             if selected == "all":
-                outs = run_rms_band_for_all_channels(
+                outs = run_rms_bands_for_all_channels(
                     dataset=ds,
                     dataset_cfg=cfg,
                     channel_type=channel_type,
-                    fmin=fmin,
-                    fmax=fmax,
+                    bands=bands,
                 )
             else:
                 if selected is None:
@@ -2300,13 +2298,12 @@ class MainWindow(QMainWindow):
                     return
 
                 outs = [
-                    run_rms_band_for_channel(
+                    run_rms_bands_for_channel(
                         dataset=ds,
                         dataset_cfg=cfg,
                         channel_type=channel_type,
                         channel_index=int(selected),
-                        fmin=fmin,
-                        fmax=fmax,
+                        bands=bands,
                     )
                 ]
 
@@ -2342,12 +2339,17 @@ class MainWindow(QMainWindow):
             ch = out["channel_info"]
             ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
 
-            x = out["x_rpm"] if y_axis_mode == "rpm" else out["x_time"]
-            y = out["y"]
+            for band in out["bands"]:
+                x = band["x_rpm"] if y_axis_mode == "rpm" else band["x_time"]
+                y = band["y"]
+                amplitude_label = band["amplitude_label"]
 
-            amplitude_label = out["amplitude_label"]
+                ax.plot(
+                    x,
+                    y,
+                    label=f"{band['fmin']:g}-{band['fmax']:g} Hz",
+                )
 
-            ax.plot(x, y, label=f"{out['fmin']:g}-{out['fmax']:g} Hz")
             ax.set_title(f"{ch['signal_key']} | {ch['name']}")
             ax.set_xlabel(x_label)
             ax.set_ylabel(amplitude_label)
@@ -2385,16 +2387,145 @@ class MainWindow(QMainWindow):
                 f"Unit: {ch['unit']}",
                 f"Group: {ch['group']}",
                 f"Axis: {ch['axis']}",
-                f"Band: {out['fmin']} - {out['fmax']} Hz",
-                f"Scaling: {out['scaling']}",
-                "",
+                "Bands:",
             ])
+
+            for band in out["bands"]:
+                lines.append(
+                    f"- {band['fmin']:g}-{band['fmax']:g} Hz | points={len(band['y'])} | scaling={band['scaling']}"
+                )
+
+            lines.append("")
 
         self.results_info.setPlainText("\n".join(lines))
         self.results_status.setText("RMS band completed")
 
         self.state.last_results = {
             "type": "rms_band",
+            "data": outs,
+            "x_axis_mode": y_axis_mode,
+        }
+
+    def _run_compare_rms_band(self) -> None:
+        try:
+            channel_type = self.results_channel_type_combo.currentText()
+            selected = self.results_channel_combo.currentData()
+
+            if selected is None or selected == "all":
+                QMessageBox.warning(
+                    self,
+                    "Compare RMS Band",
+                    "Select one reference channel, not ALL."
+                )
+                return
+
+            bands = parse_rms_bands(self.results_rms_bands.text())
+            y_axis_mode = self.results_y_axis_combo.currentData()
+            limits = self._read_order_cut_limits()
+
+            outs = run_compare_rms_bands(
+                datasets=self.state.datasets,
+                analysis_config=self.state.analysis_config,
+                channel_type=channel_type,
+                reference_channel_index=int(selected),
+                bands=bands,
+            )
+
+            if not outs:
+                QMessageBox.warning(
+                    self,
+                    "Compare RMS Band",
+                    "No matching datasets/channels found."
+                )
+                return
+
+        except Exception as exc:
+            QMessageBox.critical(self, "Compare RMS Band error", str(exc))
+            return
+
+        self._plot_compare_rms_band_results(outs, y_axis_mode, limits)
+
+    def _plot_compare_rms_band_results(self, outs: list[dict], y_axis_mode: str, limits: dict) -> None:
+        if not outs:
+            QMessageBox.warning(self, "Compare RMS Band", "No results to plot")
+            return
+
+        self.results_figure.clear()
+        ax = self.results_figure.add_subplot(111)
+
+        x_label = "RPM" if y_axis_mode == "rpm" else "Time [s]"
+        amplitude_label = "Amplitude"
+
+        first_ch = outs[0]["channel_info"]
+        compare_title = f"{first_ch.get('group') or 'group'} {first_ch.get('axis') or ''}".strip()
+
+        for out in outs:
+            dataset_name = out.get("dataset_name", "dataset")
+
+            for band in out["bands"]:
+                x = band["x_rpm"] if y_axis_mode == "rpm" else band["x_time"]
+                y = band["y"]
+                amplitude_label = band["amplitude_label"]
+
+                ax.plot(
+                    x,
+                    y,
+                    label=f"{dataset_name} | {band['fmin']:g}-{band['fmax']:g} Hz",
+                )
+
+        ax.set_title(f"Compare RMS Band - {compare_title}")
+        ax.set_xlabel(x_label)
+        ax.set_ylabel(amplitude_label)
+        ax.grid(True)
+        ax.legend(fontsize=8)
+
+        if limits["x_min"] is not None or limits["x_max"] is not None:
+            ax.set_xlim(
+                left=limits["x_min"] if limits["x_min"] is not None else None,
+                right=limits["x_max"] if limits["x_max"] is not None else None,
+            )
+
+        if limits["y_min"] is not None or limits["y_max"] is not None:
+            ax.set_ylim(
+                bottom=limits["y_min"] if limits["y_min"] is not None else None,
+                top=limits["y_max"] if limits["y_max"] is not None else None,
+            )
+
+        self.results_figure.tight_layout()
+        self.results_canvas.draw()
+
+        lines = [
+            "Compare RMS band completed",
+            f"Datasets compared: {len(outs)}",
+            f"Channel: {compare_title}",
+            f"X axis: {x_label}",
+            "",
+        ]
+
+        for out in outs:
+            ch = out["channel_info"]
+            lines.extend([
+                f"Dataset: {out.get('dataset_name')}",
+                f"Signal key: {ch['signal_key']}",
+                f"Name: {ch['name']}",
+                f"Type: {ch['channel_type']}",
+                f"Group: {ch['group']}",
+                f"Axis: {ch['axis']}",
+                "Bands:",
+            ])
+
+            for band in out["bands"]:
+                lines.append(
+                    f"- {band['fmin']:g}-{band['fmax']:g} Hz | points={len(band['y'])} | scaling={band['scaling']}"
+                )
+
+            lines.append("")
+
+        self.results_info.setPlainText("\n".join(lines))
+        self.results_status.setText("Compare RMS band completed")
+
+        self.state.last_results = {
+            "type": "compare_rms_band",
             "data": outs,
             "x_axis_mode": y_axis_mode,
         }
