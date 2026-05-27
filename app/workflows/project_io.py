@@ -17,6 +17,7 @@ def save_project(state: AppState, path: str | Path) -> None:
         "version": PROJECT_FILE_VERSION,
         "current_dataset_id": state.current_dataset_id,
         "analysis_config": state.analysis_config,
+        "results_config": state.results_config,
         "datasets": [],
     }
 
@@ -47,6 +48,7 @@ def load_project(path: str | Path) -> AppState:
     state = AppState()
     state.current_dataset_id = payload.get("current_dataset_id")
     state.analysis_config = payload.get("analysis_config", {})
+    state.results_config = payload.get("results_config", {})
 
     for ds_payload in payload.get("datasets", []):
         source_path = Path(ds_payload["source_path"])

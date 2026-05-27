@@ -304,7 +304,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(self.results_tab)
 
         # =====================================================
-        # TOP BAR: dataset / channel / axis / run buttons
+        # COMMON SELECTION BAR
         # =====================================================
         top_bar = QHBoxLayout()
 
@@ -313,7 +313,6 @@ class MainWindow(QMainWindow):
 
         self.results_channel_type_combo = QComboBox()
         self.results_channel_type_combo.addItems(["acc", "mic", "other"])
-
         self.results_channel_type_combo.currentIndexChanged.connect(
             self._refresh_results_channel_combo
         )
@@ -326,9 +325,6 @@ class MainWindow(QMainWindow):
         self.results_y_axis_combo.addItem("Time", "time")
         self.results_y_axis_combo.addItem("Frequency", "frequency")
 
-        self.btn_export_last_results = QPushButton("Export last results")
-        self.btn_export_last_results.clicked.connect(self._export_last_results)
-
         top_bar.addWidget(QLabel("Dataset:"))
         top_bar.addWidget(self.results_dataset_combo)
 
@@ -337,73 +333,62 @@ class MainWindow(QMainWindow):
 
         top_bar.addWidget(QLabel("Channel:"))
         top_bar.addWidget(self.results_channel_combo)
-        top_bar.addWidget(QLabel("Y axis:"))
+
+        top_bar.addWidget(QLabel("Axis:"))
         top_bar.addWidget(self.results_y_axis_combo)
 
-        self.btn_compare_stft = QPushButton("Compare STFT")
-        self.btn_compare_stft.clicked.connect(self._run_compare_stft)
+        top_bar.addStretch()
+
+        # =====================================================
+        # PROCESSING SUB-TABS
+        # =====================================================
+        self.results_processing_tabs = QTabWidget()
+
+        self.results_stft_tab = QWidget()
+        self.results_order_tab = QWidget()
+        self.results_rms_tab = QWidget()
+        self.results_export_tab = QWidget()
+
+        self.results_processing_tabs.addTab(self.results_stft_tab, "STFT")
+        self.results_processing_tabs.addTab(self.results_order_tab, "Order Cut")
+        self.results_processing_tabs.addTab(self.results_rms_tab, "RMS Band")
+        self.results_processing_tabs.addTab(self.results_export_tab, "Export")
+
+        # =====================================================
+        # STFT TAB
+        # =====================================================
+        stft_layout = QVBoxLayout(self.results_stft_tab)
+
+        stft_action_bar = QHBoxLayout()
+
         self.btn_run_stft = QPushButton("Run STFT")
         self.btn_run_stft.clicked.connect(self._run_stft_preview)
 
-        self.btn_run_order_cut = QPushButton("Run Order Cut")
-        self.btn_run_order_cut.clicked.connect(self._run_order_cut_preview)
+        self.btn_compare_stft = QPushButton("Compare STFT")
+        self.btn_compare_stft.clicked.connect(self._run_compare_stft)
 
-        self.btn_compare_order_cut = QPushButton("Compare Order Cut")
-        self.btn_compare_order_cut.clicked.connect(self._run_compare_order_cut)
-        
-        self.btn_save_current_figure = QPushButton("Save figure")
-        self.btn_save_current_figure.clicked.connect(self._save_current_figure)
+        stft_action_bar.addWidget(self.btn_run_stft)
+        stft_action_bar.addWidget(self.btn_compare_stft)
+        stft_action_bar.addStretch()
 
-        self.btn_run_rms_band = QPushButton("Run RMS Band")
-        self.btn_run_rms_band.clicked.connect(self._run_rms_band_preview)
+        stft_param_bar = QHBoxLayout()
 
-        self.btn_compare_rms_band = QPushButton("Compare RMS Band")
-        self.btn_compare_rms_band.clicked.connect(self._run_compare_rms_band)
-
-        top_bar.addStretch()
-        # =====================================================
-        action_bar = QHBoxLayout()
-
-        action_bar.addWidget(self.btn_run_stft)
-        action_bar.addWidget(self.btn_run_rms_band)
-        action_bar.addWidget(self.btn_run_order_cut)
-        action_bar.addWidget(self.btn_compare_stft)
-        action_bar.addWidget(self.btn_compare_rms_band)
-        action_bar.addWidget(self.btn_compare_order_cut)
-        action_bar.addWidget(self.btn_export_last_results)
-        action_bar.addWidget(self.btn_save_current_figure)
-
-        action_bar.addStretch()
-        # =====================================================
-        # ORDER / OVERLAY BAR
-        # =====================================================
-        order_bar = QHBoxLayout()
-
-        self.results_orders = QLineEdit("1, 2, 3")
-        self.results_order_bandwidth = QLineEdit("0.25")
         self.results_stft_overlay_orders = QLineEdit("1, 2, 3")
-        self.results_rms_bands = QLineEdit("0-1000, 0-2500, 0-6400")
 
+        self.results_color_mode_combo = QComboBox()
+        self.results_color_mode_combo.addItem("Full range", "full")
+        self.results_color_mode_combo.addItem("Percentile 99", "p99")
+        self.results_color_mode_combo.addItem("Manual", "manual")
 
+        stft_param_bar.addWidget(QLabel("Overlay orders:"))
+        stft_param_bar.addWidget(self.results_stft_overlay_orders)
 
-        order_bar.addWidget(QLabel("Order cut orders:"))
-        order_bar.addWidget(self.results_orders)
+        stft_param_bar.addWidget(QLabel("Color mode:"))
+        stft_param_bar.addWidget(self.results_color_mode_combo)
 
-        order_bar.addWidget(QLabel("Bandwidth:"))
-        order_bar.addWidget(self.results_order_bandwidth)
+        stft_param_bar.addStretch()
 
-        order_bar.addWidget(QLabel("STFT overlay orders:"))
-        order_bar.addWidget(self.results_stft_overlay_orders)
-
-        order_bar.addWidget(QLabel("RMS bands [Hz]:"))
-        order_bar.addWidget(self.results_rms_bands)
-
-        order_bar.addStretch()
-
-        # =====================================================
-        # STFT LIMITS BAR
-        # =====================================================
-        limits_bar = QHBoxLayout()
+        stft_limits_bar = QHBoxLayout()
 
         self.results_rpm_min = QLineEdit()
         self.results_rpm_max = QLineEdit()
@@ -412,36 +397,58 @@ class MainWindow(QMainWindow):
         self.results_amp_min = QLineEdit()
         self.results_amp_max = QLineEdit()
 
-        self.results_color_mode_combo = QComboBox()
-        self.results_color_mode_combo.addItem("Full range", "full")
-        self.results_color_mode_combo.addItem("Percentile 99", "p99")
-        self.results_color_mode_combo.addItem("Manual", "manual")
+        stft_limits_bar.addWidget(QLabel("Y min"))
+        stft_limits_bar.addWidget(self.results_rpm_min)
 
-        limits_bar.addWidget(QLabel("STFT Y min"))
-        limits_bar.addWidget(self.results_rpm_min)
+        stft_limits_bar.addWidget(QLabel("Y max"))
+        stft_limits_bar.addWidget(self.results_rpm_max)
 
-        limits_bar.addWidget(QLabel("STFT Y max"))
-        limits_bar.addWidget(self.results_rpm_max)
+        stft_limits_bar.addWidget(QLabel("Freq min [Hz]"))
+        stft_limits_bar.addWidget(self.results_freq_min)
 
-        limits_bar.addWidget(QLabel("Freq min [Hz]"))
-        limits_bar.addWidget(self.results_freq_min)
+        stft_limits_bar.addWidget(QLabel("Freq max [Hz]"))
+        stft_limits_bar.addWidget(self.results_freq_max)
 
-        limits_bar.addWidget(QLabel("Freq max [Hz]"))
-        limits_bar.addWidget(self.results_freq_max)
+        stft_limits_bar.addWidget(QLabel("Amp min"))
+        stft_limits_bar.addWidget(self.results_amp_min)
 
-        
+        stft_limits_bar.addWidget(QLabel("Amp max"))
+        stft_limits_bar.addWidget(self.results_amp_max)
 
-        limits_bar.addWidget(QLabel("Amp min"))
-        limits_bar.addWidget(self.results_amp_min)
+        stft_layout.addLayout(stft_action_bar)
+        stft_layout.addLayout(stft_param_bar)
+        stft_layout.addLayout(stft_limits_bar)
 
-        limits_bar.addWidget(QLabel("Amp max"))
-        limits_bar.addWidget(self.results_amp_max)
-
-        limits_bar.addWidget(QLabel("Color mode"))
-        limits_bar.addWidget(self.results_color_mode_combo)
         # =====================================================
-        # ORDER CUT LIMITS BAR
+        # ORDER CUT TAB
         # =====================================================
+        order_layout = QVBoxLayout(self.results_order_tab)
+
+        order_action_bar = QHBoxLayout()
+
+        self.btn_run_order_cut = QPushButton("Run Order Cut")
+        self.btn_run_order_cut.clicked.connect(self._run_order_cut_preview)
+
+        self.btn_compare_order_cut = QPushButton("Compare Order Cut")
+        self.btn_compare_order_cut.clicked.connect(self._run_compare_order_cut)
+
+        order_action_bar.addWidget(self.btn_run_order_cut)
+        order_action_bar.addWidget(self.btn_compare_order_cut)
+        order_action_bar.addStretch()
+
+        order_param_bar = QHBoxLayout()
+
+        self.results_orders = QLineEdit("1, 2, 3")
+        self.results_order_bandwidth = QLineEdit("0.25")
+
+        order_param_bar.addWidget(QLabel("Orders:"))
+        order_param_bar.addWidget(self.results_orders)
+
+        order_param_bar.addWidget(QLabel("Bandwidth:"))
+        order_param_bar.addWidget(self.results_order_bandwidth)
+
+        order_param_bar.addStretch()
+
         order_limits_bar = QHBoxLayout()
 
         self.results_order_x_min = QLineEdit()
@@ -449,19 +456,78 @@ class MainWindow(QMainWindow):
         self.results_order_y_min = QLineEdit()
         self.results_order_y_max = QLineEdit()
 
-        order_limits_bar.addWidget(QLabel("OC X min"))
+        order_limits_bar.addWidget(QLabel("X min"))
         order_limits_bar.addWidget(self.results_order_x_min)
 
-        order_limits_bar.addWidget(QLabel("OC X max"))
+        order_limits_bar.addWidget(QLabel("X max"))
         order_limits_bar.addWidget(self.results_order_x_max)
 
-        order_limits_bar.addWidget(QLabel("OC Y min"))
+        order_limits_bar.addWidget(QLabel("Y min"))
         order_limits_bar.addWidget(self.results_order_y_min)
 
-        order_limits_bar.addWidget(QLabel("OC Y max"))
+        order_limits_bar.addWidget(QLabel("Y max"))
         order_limits_bar.addWidget(self.results_order_y_max)
 
         order_limits_bar.addStretch()
+
+        order_layout.addLayout(order_action_bar)
+        order_layout.addLayout(order_param_bar)
+        order_layout.addLayout(order_limits_bar)
+
+        # =====================================================
+        # RMS BAND TAB
+        # =====================================================
+        rms_layout = QVBoxLayout(self.results_rms_tab)
+
+        rms_action_bar = QHBoxLayout()
+
+        self.btn_run_rms_band = QPushButton("Run RMS Band")
+        self.btn_run_rms_band.clicked.connect(self._run_rms_band_preview)
+
+        self.btn_compare_rms_band = QPushButton("Compare RMS Band")
+        self.btn_compare_rms_band.clicked.connect(self._run_compare_rms_band)
+
+        rms_action_bar.addWidget(self.btn_run_rms_band)
+        rms_action_bar.addWidget(self.btn_compare_rms_band)
+        rms_action_bar.addStretch()
+
+        rms_param_bar = QHBoxLayout()
+
+        self.results_rms_bands = QLineEdit("0-1000, 0-2500, 0-6400")
+
+        rms_param_bar.addWidget(QLabel("RMS bands [Hz]:"))
+        rms_param_bar.addWidget(self.results_rms_bands)
+
+        rms_param_bar.addStretch()
+
+        rms_layout.addLayout(rms_action_bar)
+        rms_layout.addLayout(rms_param_bar)
+
+        # =====================================================
+        # EXPORT TAB
+        # =====================================================
+        export_layout = QVBoxLayout(self.results_export_tab)
+
+        export_action_bar = QHBoxLayout()
+
+        self.btn_export_last_results = QPushButton("Export last results")
+        self.btn_export_last_results.clicked.connect(self._export_last_results)
+
+        self.btn_save_current_figure = QPushButton("Save figure")
+        self.btn_save_current_figure.clicked.connect(self._save_current_figure)
+
+        export_action_bar.addWidget(self.btn_export_last_results)
+        export_action_bar.addWidget(self.btn_save_current_figure)
+        export_action_bar.addStretch()
+
+        export_layout.addLayout(export_action_bar)
+        export_layout.addWidget(
+            QLabel(
+                "Export last results saves the last computed STFT / Order Cut / RMS data.\n"
+                "Save figure exports the current plot as PNG/JPG/PDF/SVG."
+            )
+        )
+        export_layout.addStretch()
 
         # =====================================================
         # OUTPUT AREA
@@ -475,10 +541,7 @@ class MainWindow(QMainWindow):
         self.results_info.setReadOnly(True)
 
         layout.addLayout(top_bar)
-        layout.addLayout(action_bar)
-        layout.addLayout(order_bar)
-        layout.addLayout(limits_bar)
-        layout.addLayout(order_limits_bar)
+        layout.addWidget(self.results_processing_tabs)
         layout.addWidget(self.results_status)
         layout.addWidget(self.results_canvas, stretch=4)
         layout.addWidget(QLabel("Results info"))
@@ -592,6 +655,7 @@ class MainWindow(QMainWindow):
             return
 
         try:
+            self._save_results_config_to_state()
             save_project(self.state, path)
             QMessageBox.information(self, "Project saved", f"Project saved to:\n{path}")
         except Exception as e:
@@ -610,6 +674,7 @@ class MainWindow(QMainWindow):
         try:
             self.state = load_project(path)
             self._refresh_all()
+            self._apply_results_config_to_ui()
             QMessageBox.information(self, "Project loaded", f"Project loaded from:\n{path}")
         except Exception as e:
             QMessageBox.critical(self, "Open error", str(e))
@@ -650,6 +715,9 @@ class MainWindow(QMainWindow):
             self.results_info.clear()
             self.results_figure.clear()
             self.results_canvas.draw()
+        
+        if getattr(self.state, "results_config", None):
+            self._apply_results_config_to_ui()
 
     def _refresh_results_channel_combo(self) -> None:
         self.results_channel_combo.blockSignals(True)
@@ -2529,3 +2597,100 @@ class MainWindow(QMainWindow):
             "data": outs,
             "x_axis_mode": y_axis_mode,
         }
+
+
+    def _collect_results_config_from_ui(self) -> dict:
+        return {
+            "dataset_id": self.results_dataset_combo.currentData(),
+            "channel_type": self.results_channel_type_combo.currentText(),
+            "channel_index": self.results_channel_combo.currentData(),
+            "axis_mode": self.results_y_axis_combo.currentData(),
+            "active_results_tab": self.results_processing_tabs.currentIndex(),
+
+            "stft": {
+                "overlay_orders": self.results_stft_overlay_orders.text(),
+                "color_mode": self.results_color_mode_combo.currentData(),
+                "y_min": self.results_rpm_min.text(),
+                "y_max": self.results_rpm_max.text(),
+                "freq_min": self.results_freq_min.text(),
+                "freq_max": self.results_freq_max.text(),
+                "amp_min": self.results_amp_min.text(),
+                "amp_max": self.results_amp_max.text(),
+            },
+
+            "order_cut": {
+                "orders": self.results_orders.text(),
+                "bandwidth": self.results_order_bandwidth.text(),
+                "x_min": self.results_order_x_min.text(),
+                "x_max": self.results_order_x_max.text(),
+                "y_min": self.results_order_y_min.text(),
+                "y_max": self.results_order_y_max.text(),
+            },
+
+            "rms_band": {
+                "bands": self.results_rms_bands.text(),
+            },
+        }
+
+
+    def _apply_results_config_to_ui(self) -> None:
+        cfg = getattr(self.state, "results_config", {}) or {}
+
+        dataset_id = cfg.get("dataset_id")
+        if dataset_id is not None:
+            idx = self.results_dataset_combo.findData(dataset_id)
+            if idx >= 0:
+                self.results_dataset_combo.setCurrentIndex(idx)
+
+        channel_type = cfg.get("channel_type")
+        if channel_type:
+            idx = self.results_channel_type_combo.findText(channel_type)
+            if idx >= 0:
+                self.results_channel_type_combo.setCurrentIndex(idx)
+
+        self._refresh_results_channel_combo()
+
+        channel_index = cfg.get("channel_index")
+        if channel_index is not None:
+            idx = self.results_channel_combo.findData(channel_index)
+            if idx >= 0:
+                self.results_channel_combo.setCurrentIndex(idx)
+
+        axis_mode = cfg.get("axis_mode")
+        if axis_mode is not None:
+            idx = self.results_y_axis_combo.findData(axis_mode)
+            if idx >= 0:
+                self.results_y_axis_combo.setCurrentIndex(idx)
+
+        active_tab = cfg.get("active_results_tab")
+        if active_tab is not None and 0 <= int(active_tab) < self.results_processing_tabs.count():
+            self.results_processing_tabs.setCurrentIndex(int(active_tab))
+
+        stft = cfg.get("stft", {})
+        self.results_stft_overlay_orders.setText(stft.get("overlay_orders", "1, 2, 3"))
+        self.results_rpm_min.setText(stft.get("y_min", ""))
+        self.results_rpm_max.setText(stft.get("y_max", ""))
+        self.results_freq_min.setText(stft.get("freq_min", ""))
+        self.results_freq_max.setText(stft.get("freq_max", ""))
+        self.results_amp_min.setText(stft.get("amp_min", ""))
+        self.results_amp_max.setText(stft.get("amp_max", ""))
+
+        color_mode = stft.get("color_mode", "p99")
+        idx = self.results_color_mode_combo.findData(color_mode)
+        if idx >= 0:
+            self.results_color_mode_combo.setCurrentIndex(idx)
+
+        order_cut = cfg.get("order_cut", {})
+        self.results_orders.setText(order_cut.get("orders", "1, 2, 3"))
+        self.results_order_bandwidth.setText(order_cut.get("bandwidth", "0.25"))
+        self.results_order_x_min.setText(order_cut.get("x_min", ""))
+        self.results_order_x_max.setText(order_cut.get("x_max", ""))
+        self.results_order_y_min.setText(order_cut.get("y_min", ""))
+        self.results_order_y_max.setText(order_cut.get("y_max", ""))
+
+        rms_band = cfg.get("rms_band", {})
+        self.results_rms_bands.setText(rms_band.get("bands", "0-1000, 0-2500, 0-6400"))
+
+
+    def _save_results_config_to_state(self) -> None:
+        self.state.results_config = self._collect_results_config_from_ui()
