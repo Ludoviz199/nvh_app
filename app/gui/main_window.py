@@ -2274,7 +2274,7 @@ class MainWindow(QMainWindow):
             y_axis = out["y_axis"]
             S = out["S"]
             dataset_name = out.get("dataset_name", "dataset")
-
+            
             mesh = ax.pcolormesh(
                 f,
                 y_axis,
@@ -2300,7 +2300,56 @@ class MainWindow(QMainWindow):
                     bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(y_axis),
                     top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(y_axis),
                 )
+            # ==========================================
+            # OVERLAY ORDERS
+            # ==========================================
+            overlay_orders = []
 
+            try:
+                overlay_orders = parse_orders(
+                    self.results_stft_overlay_orders.text()
+                )
+            except Exception:
+                overlay_orders = []
+
+            if overlay_orders:
+                order_colors = plt.cm.tab10(
+                    np.linspace(0, 1, max(len(overlay_orders), 1))
+                )
+
+                if out.get("y_axis_mode") == "rpm":
+                    rpm_for_overlay = y_axis
+
+                    for i_order, order in enumerate(overlay_orders):
+                        freq_line = order * rpm_for_overlay / 60.0
+
+                        ax.plot(
+                            freq_line,
+                            rpm_for_overlay,
+                            linestyle="--",
+                            linewidth=1.3,
+                            color=order_colors[i_order % len(order_colors)],
+                            label=f"{order:g}X",
+                        )
+
+                elif out.get("y_axis_mode") == "time":
+                    rpm_for_overlay = out.get("rpm_stft")
+                    t_for_overlay = out.get("t_stft")
+
+                    if rpm_for_overlay is not None and t_for_overlay is not None:
+                        for i_order, order in enumerate(overlay_orders):
+                            freq_line = order * rpm_for_overlay / 60.0
+
+                            ax.plot(
+                                freq_line,
+                                t_for_overlay,
+                                linestyle="--",
+                                linewidth=1.3,
+                                color=order_colors[i_order % len(order_colors)],
+                                label=f"{order:g}X",
+                            )
+
+                ax.legend(fontsize=8)
             cbar = self.results_figure.colorbar(mesh, ax=ax)
             cbar.set_label(out.get("amplitude_label", "Amplitude"))
 
