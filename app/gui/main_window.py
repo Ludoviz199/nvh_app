@@ -1594,7 +1594,9 @@ class MainWindow(QMainWindow):
                 overlay_orders = []
 
             if overlay_orders:
-                order_colors = plt.cm.tab10(np.linspace(0, 1, max(len(overlay_orders), 1)))
+                n_orders = max(len(overlay_orders), 1)
+                gray_levels = np.linspace(0.1, 0.8, n_orders)
+                order_colors = [(g, g, g) for g in gray_levels]
 
                 if out.get("y_axis_mode") == "rpm":
                     rpm_for_overlay = y_axis
@@ -2313,9 +2315,14 @@ class MainWindow(QMainWindow):
                 overlay_orders = []
 
             if overlay_orders:
-                order_colors = plt.cm.tab10(
-                    np.linspace(0, 1, max(len(overlay_orders), 1))
-                )
+                # grayscale colors for orders
+                n_orders = max(len(overlay_orders), 1)
+
+                gray_levels = np.linspace(0.1, 0.8, n_orders)
+
+                order_colors = [
+                    (g, g, g) for g in gray_levels
+                ]
 
                 if out.get("y_axis_mode") == "rpm":
                     rpm_for_overlay = y_axis
