@@ -66,6 +66,8 @@ from app.workflows.rms_band_runner import (
 )
 from app.workflows.compare_rms_band import run_compare_rms_bands
 
+from PySide6.QtWidgets import QAbstractItemView
+
 ROLE_OPTIONS = ["", "tacho", "acc", "mic", "other"]
 GROUP_OPTIONS = ["", "gearbox", "motor", "housing", "acoustic", "generic"]
 AXIS_OPTIONS = ["", "x", "y", "z"]
@@ -347,12 +349,15 @@ class MainWindow(QMainWindow):
         self.results_stft_tab = QWidget()
         self.results_order_tab = QWidget()
         self.results_rms_tab = QWidget()
+        self.results_compare_tab = QWidget()
         self.results_export_tab = QWidget()
 
         self.results_processing_tabs.addTab(self.results_stft_tab, "STFT")
         self.results_processing_tabs.addTab(self.results_order_tab, "Order Cut")
         self.results_processing_tabs.addTab(self.results_rms_tab, "RMS Band")
+        self.results_processing_tabs.addTab(self.results_compare_tab, "Compare")
         self.results_processing_tabs.addTab(self.results_export_tab, "Export")
+
 
         # =====================================================
         # STFT TAB
@@ -502,6 +507,79 @@ class MainWindow(QMainWindow):
 
         rms_layout.addLayout(rms_action_bar)
         rms_layout.addLayout(rms_param_bar)
+
+        # =====================================================
+        # COMPARE TAB
+        # =====================================================
+        compare_layout = QVBoxLayout(self.results_compare_tab)
+
+        compare_top_bar = QHBoxLayout()
+
+        self.compare_analysis_type_combo = QComboBox()
+        self.compare_analysis_type_combo.addItems(["STFT", "Order Cut", "RMS Band"])
+
+        self.compare_reference_dataset_combo = QComboBox()
+
+        self.compare_match_mode_combo = QComboBox()
+        self.compare_match_mode_combo.addItem("Auto group + axis", "auto")
+        self.compare_match_mode_combo.addItem("Manual", "manual")
+
+        self.btn_prepare_manual_match = QPushButton("Prepare manual match")
+        self.btn_prepare_manual_match.clicked.connect(self._populate_compare_manual_table)
+
+        self.btn_run_advanced_compare = QPushButton("Run Advanced Compare")
+        self.btn_run_advanced_compare.clicked.connect(self._run_advanced_compare)
+
+        compare_top_bar.addWidget(QLabel("Analysis:"))
+        compare_top_bar.addWidget(self.compare_analysis_type_combo)
+
+        compare_top_bar.addWidget(QLabel("Reference dataset:"))
+        compare_top_bar.addWidget(self.compare_reference_dataset_combo)
+
+        compare_top_bar.addWidget(QLabel("Match mode:"))
+        compare_top_bar.addWidget(self.compare_match_mode_combo)
+
+        compare_top_bar.addWidget(self.btn_prepare_manual_match)
+        compare_top_bar.addWidget(self.btn_run_advanced_compare)
+        compare_top_bar.addStretch()
+
+        self.compare_dataset_list = QListWidget()
+        self.compare_dataset_list.setSelectionMode(QAbstractItemView.MultiSelection)
+
+        compare_params_bar = QHBoxLayout()
+
+        self.compare_stft_overlay_orders = QLineEdit("1, 2, 3")
+        self.compare_orders = QLineEdit("1, 2, 3")
+        self.compare_order_bandwidth = QLineEdit("0.25")
+        self.compare_rms_bands = QLineEdit("0-1000, 0-2500, 0-6400")
+
+        compare_params_bar.addWidget(QLabel("STFT overlay orders:"))
+        compare_params_bar.addWidget(self.compare_stft_overlay_orders)
+
+        compare_params_bar.addWidget(QLabel("OC orders:"))
+        compare_params_bar.addWidget(self.compare_orders)
+
+        compare_params_bar.addWidget(QLabel("OC bandwidth:"))
+        compare_params_bar.addWidget(self.compare_order_bandwidth)
+
+        compare_params_bar.addWidget(QLabel("RMS bands:"))
+        compare_params_bar.addWidget(self.compare_rms_bands)
+
+        compare_params_bar.addStretch()
+
+        self.compare_manual_table = QTableWidget(0, 3)
+        self.compare_manual_table.setHorizontalHeaderLabels(
+            ["Dataset", "Channel", "Dataset ID"]
+        )
+        self.compare_manual_table.setColumnHidden(2, True)
+        self.compare_manual_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+
+        compare_layout.addLayout(compare_top_bar)
+        compare_layout.addWidget(QLabel("Datasets to compare against reference:"))
+        compare_layout.addWidget(self.compare_dataset_list)
+        compare_layout.addLayout(compare_params_bar)
+        compare_layout.addWidget(QLabel("Manual channel matching:"))
+        compare_layout.addWidget(self.compare_manual_table)
 
         # =====================================================
         # EXPORT TAB
@@ -692,6 +770,7 @@ class MainWindow(QMainWindow):
         self._refresh_mapping_tab()
         self._refresh_analysis_tab()
         self._refresh_results_tab()
+        self._refresh_compare_tab()
 
     def _refresh_results_tab(self) -> None:
         self.results_dataset_combo.blockSignals(True)
@@ -2308,9 +2387,13 @@ class MainWindow(QMainWindow):
             overlay_orders = []
 
             try:
-                overlay_orders = parse_orders(
-                    self.results_stft_overlay_orders.text()
-                )
+                overlay_text = getattr(
+                    self,
+                    "_active_stft_overlay_orders_text",
+                    None,
+                ) or self.results_stft_overlay_orders.text()
+
+                overlay_orders = parse_orders(overlay_text)
             except Exception:
                 overlay_orders = []
 
@@ -2750,3 +2833,258 @@ class MainWindow(QMainWindow):
 
     def _save_results_config_to_state(self) -> None:
         self.state.results_config = self._collect_results_config_from_ui()
+
+
+    def _refresh_compare_tab(self) -> None:
+        if not hasattr(self, "compare_reference_dataset_combo"):
+            return
+
+        self.compare_reference_dataset_combo.blockSignals(True)
+        self.compare_reference_dataset_combo.clear()
+        self.compare_dataset_list.clear()
+
+        for dataset in self.state.datasets:
+            self.compare_reference_dataset_combo.addItem(dataset["name"], dataset["id"])
+
+            item = QListWidgetItem(dataset["name"])
+            item.setData(Qt.UserRole, dataset["id"])
+            self.compare_dataset_list.addItem(item)
+
+        self.compare_reference_dataset_combo.blockSignals(False)
+
+
+    def _get_compare_datasets_from_ui(self) -> list[dict]:
+        ref_id = self.compare_reference_dataset_combo.currentData()
+
+        if ref_id is None:
+            raise ValueError("No reference dataset selected.")
+
+        selected_ids = []
+        for item in self.compare_dataset_list.selectedItems():
+            selected_ids.append(item.data(Qt.UserRole))
+
+        dataset_by_id = {ds["id"]: ds for ds in self.state.datasets}
+
+        if ref_id not in dataset_by_id:
+            raise ValueError("Reference dataset not found.")
+
+        datasets = [dataset_by_id[ref_id]]
+
+        for dataset_id in selected_ids:
+            if dataset_id != ref_id and dataset_id in dataset_by_id:
+                datasets.append(dataset_by_id[dataset_id])
+
+        if len(datasets) < 2:
+            raise ValueError("Select at least one dataset to compare with the reference.")
+
+        return datasets
+
+    def _run_advanced_compare(self) -> None:
+        try:
+            analysis_type = self.compare_analysis_type_combo.currentText()
+            match_mode = self.compare_match_mode_combo.currentData()
+
+            channel_type = self.results_channel_type_combo.currentText()
+            y_axis_mode = self.results_y_axis_combo.currentData()
+
+            if match_mode == "manual":
+                pairs = self._get_manual_compare_pairs()
+
+                if analysis_type == "STFT":
+                    limits = self._read_results_limits()
+                    outs = []
+
+                    for pair in pairs:
+                        out = run_stft_for_channel(
+                            dataset=pair["dataset"],
+                            dataset_cfg=self.state.analysis_config[pair["dataset"]["id"]],
+                            channel_type=channel_type,
+                            channel_index=pair["channel_index"],
+                            y_axis_mode=y_axis_mode,
+                        )
+                        out["dataset_name"] = pair["dataset"]["name"]
+                        outs.append(out)
+
+                    self._active_stft_overlay_orders_text = self.compare_stft_overlay_orders.text()
+                    self._plot_compare_stft_results(outs, limits)
+                    self._active_stft_overlay_orders_text = None
+
+                elif analysis_type == "Order Cut":
+                    limits = self._read_order_cut_limits()
+                    orders = parse_orders(self.compare_orders.text())
+                    bandwidth_order = float(self.compare_order_bandwidth.text().strip())
+
+                    outs = []
+
+                    for pair in pairs:
+                        out = run_order_cuts_for_channel(
+                            dataset=pair["dataset"],
+                            dataset_cfg=self.state.analysis_config[pair["dataset"]["id"]],
+                            channel_type=channel_type,
+                            channel_index=pair["channel_index"],
+                            orders=orders,
+                            bandwidth_order=bandwidth_order,
+                        )
+                        out["dataset_name"] = pair["dataset"]["name"]
+                        outs.append(out)
+
+                    self._plot_compare_order_cut_results(outs, y_axis_mode, limits)
+
+                elif analysis_type == "RMS Band":
+                    limits = self._read_order_cut_limits()
+                    bands = parse_rms_bands(self.compare_rms_bands.text())
+
+                    outs = []
+
+                    for pair in pairs:
+                        out = run_rms_bands_for_channel(
+                            dataset=pair["dataset"],
+                            dataset_cfg=self.state.analysis_config[pair["dataset"]["id"]],
+                            channel_type=channel_type,
+                            channel_index=pair["channel_index"],
+                            bands=bands,
+                        )
+                        out["dataset_name"] = pair["dataset"]["name"]
+                        outs.append(out)
+
+                    self._plot_compare_rms_band_results(outs, y_axis_mode, limits)
+
+            else:
+                datasets = self._get_compare_datasets_from_ui()
+                selected = self.results_channel_combo.currentData()
+
+                if selected is None or selected == "all":
+                    QMessageBox.warning(
+                        self,
+                        "Advanced Compare",
+                        "Select one reference channel, not ALL."
+                    )
+                    return
+
+                if analysis_type == "STFT":
+                    limits = self._read_results_limits()
+
+                    outs = run_compare_stft(
+                        datasets=datasets,
+                        analysis_config=self.state.analysis_config,
+                        channel_type=channel_type,
+                        reference_channel_index=int(selected),
+                        y_axis_mode=y_axis_mode,
+                    )
+
+                    self._active_stft_overlay_orders_text = self.compare_stft_overlay_orders.text()
+                    self._plot_compare_stft_results(outs, limits)
+                    self._active_stft_overlay_orders_text = None
+
+                elif analysis_type == "Order Cut":
+                    limits = self._read_order_cut_limits()
+                    orders = parse_orders(self.compare_orders.text())
+                    bandwidth_order = float(self.compare_order_bandwidth.text().strip())
+
+                    outs = run_compare_order_cut(
+                        datasets=datasets,
+                        analysis_config=self.state.analysis_config,
+                        channel_type=channel_type,
+                        reference_channel_index=int(selected),
+                        orders=orders,
+                        bandwidth_order=bandwidth_order,
+                    )
+
+                    self._plot_compare_order_cut_results(outs, y_axis_mode, limits)
+
+                elif analysis_type == "RMS Band":
+                    limits = self._read_order_cut_limits()
+                    bands = parse_rms_bands(self.compare_rms_bands.text())
+
+                    outs = run_compare_rms_bands(
+                        datasets=datasets,
+                        analysis_config=self.state.analysis_config,
+                        channel_type=channel_type,
+                        reference_channel_index=int(selected),
+                        bands=bands,
+                    )
+
+                    self._plot_compare_rms_band_results(outs, y_axis_mode, limits)
+
+        except Exception as exc:
+            QMessageBox.critical(self, "Advanced Compare error", str(exc))
+            return  
+
+    def _populate_compare_manual_table(self) -> None:
+        self.compare_manual_table.setRowCount(0)
+
+        try:
+            datasets = self._get_compare_datasets_from_ui()
+        except Exception as exc:
+            QMessageBox.warning(self, "Manual match", str(exc))
+            return
+
+        channel_type = self.results_channel_type_combo.currentText()
+
+        for row, ds in enumerate(datasets):
+            cfg = self.state.analysis_config.get(ds["id"])
+            if cfg is None:
+                continue
+
+            try:
+                channels = get_available_stft_channels(
+                    dataset=ds,
+                    dataset_cfg=cfg,
+                    channel_type=channel_type,
+                )
+            except Exception:
+                channels = []
+
+            self.compare_manual_table.insertRow(row)
+
+            dataset_item = QTableWidgetItem(ds["name"])
+            dataset_item.setFlags(dataset_item.flags() & ~Qt.ItemIsEditable)
+            self.compare_manual_table.setItem(row, 0, dataset_item)
+
+            channel_combo = QComboBox()
+            for idx, ch in enumerate(channels):
+                label = (
+                    f"{idx} | {ch['signal_key']} | {ch['name']} | "
+                    f"group={ch.get('group') or '-'} | axis={ch.get('axis') or '-'}"
+                )
+                channel_combo.addItem(label, idx)
+
+            self.compare_manual_table.setCellWidget(row, 1, channel_combo)
+
+            id_item = QTableWidgetItem(ds["id"])
+            id_item.setFlags(id_item.flags() & ~Qt.ItemIsEditable)
+            self.compare_manual_table.setItem(row, 2, id_item)
+
+    def _get_manual_compare_pairs(self) -> list[dict]:
+        pairs = []
+
+        for row in range(self.compare_manual_table.rowCount()):
+            dataset_id_item = self.compare_manual_table.item(row, 2)
+            channel_combo = self.compare_manual_table.cellWidget(row, 1)
+
+            if dataset_id_item is None or channel_combo is None:
+                continue
+
+            dataset_id = dataset_id_item.text()
+            channel_index = channel_combo.currentData()
+
+            ds = None
+            for dataset in self.state.datasets:
+                if dataset["id"] == dataset_id:
+                    ds = dataset
+                    break
+
+            if ds is None:
+                continue
+
+            pairs.append(
+                {
+                    "dataset": ds,
+                    "channel_index": int(channel_index),
+                }
+            )
+
+        if len(pairs) < 2:
+            raise ValueError("Manual compare requires at least two dataset/channel pairs.")
+
+        return pairs
