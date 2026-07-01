@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QVBoxLayout,
     QWidget,
+    QStatusBar,
 )
 
 from app.workflows.stft_runner import (
@@ -345,6 +346,9 @@ class MainWindow(QMainWindow):
         # PROCESSING SUB-TABS
         # =====================================================
         self.results_processing_tabs = QTabWidget()
+        self.results_processing_tabs.currentChanged.connect(
+            self._on_results_processing_tab_changed
+        )
 
         self.results_stft_tab = QWidget()
         self.results_order_tab = QWidget()
@@ -423,6 +427,7 @@ class MainWindow(QMainWindow):
         stft_layout.addLayout(stft_action_bar)
         stft_layout.addLayout(stft_param_bar)
         stft_layout.addLayout(stft_limits_bar)
+        stft_layout.addStretch()
 
         # =====================================================
         # ORDER CUT TAB
@@ -478,6 +483,7 @@ class MainWindow(QMainWindow):
         order_layout.addLayout(order_action_bar)
         order_layout.addLayout(order_param_bar)
         order_layout.addLayout(order_limits_bar)
+        order_layout.addStretch()
 
         # =====================================================
         # RMS BAND TAB
@@ -507,6 +513,7 @@ class MainWindow(QMainWindow):
 
         rms_layout.addLayout(rms_action_bar)
         rms_layout.addLayout(rms_param_bar)
+        rms_layout.addStretch()
 
         # =====================================================
         # COMPARE TAB
@@ -593,24 +600,51 @@ class MainWindow(QMainWindow):
 
         self.btn_save_current_figure = QPushButton("Save figure")
         self.btn_save_current_figure.clicked.connect(self._save_current_figure)
+        
+        self.results_fig_preset_combo = QComboBox()
+        self.results_fig_preset_combo.addItem("Presentation 16:9", (16.0, 9.0))
+        self.results_fig_preset_combo.addItem("Large compare 18x10", (18.0, 10.0))
+        self.results_fig_preset_combo.addItem("Technical doc 12x8", (12.0, 8.0))
+        self.results_fig_preset_combo.addItem("Single plot 8x6", (8.0, 6.0))
+        self.results_fig_preset_combo.addItem("A4 landscape", (11.7, 8.3))
+        self.results_fig_preset_combo.addItem("A4 portrait", (8.3, 11.7))
+        self.results_fig_preset_combo.addItem("Custom", None)
+        self.results_fig_preset_combo.currentIndexChanged.connect(self._on_figure_preset_changed)
+
+        self.results_fig_width = QLineEdit("12")
+        self.results_fig_height = QLineEdit("8")
 
         export_action_bar.addWidget(self.btn_export_last_results)
         export_action_bar.addWidget(self.btn_save_current_figure)
+        export_action_bar.addWidget(QLabel("Figure preset:"))
+        export_action_bar.addWidget(self.results_fig_preset_combo)
+        export_action_bar.addWidget(QLabel("Fig width [in]:"))
+        export_action_bar.addWidget(self.results_fig_width)
+
+        export_action_bar.addWidget(QLabel("Fig height [in]:"))
+        export_action_bar.addWidget(self.results_fig_height)
+
         export_action_bar.addStretch()
 
         export_layout.addLayout(export_action_bar)
         export_layout.addWidget(
             QLabel(
                 "Export last results saves the last computed STFT / Order Cut / RMS data.\n"
-                "Save figure exports the current plot as PNG/JPG/PDF/SVG."
+                "Save figure exports the current plot as PNG/JPG/PDF/SVG.\n\n"
+                "Suggested figure sizes:\n"
+                "16 x 9 in  - widescreen report\t 12 x 8 in  - technical document\t 18 x 10 in - large STFT compare / 2x2 plots\t 8 x 6 in   - single plot"
             )
         )
+        
+        self._on_figure_preset_changed(self.results_fig_preset_combo.currentIndex())
+
         export_layout.addStretch()
 
         # =====================================================
         # OUTPUT AREA
         # =====================================================
-        self.results_status = QLabel("No results yet")
+        self.results_status = None
+        self.statusBar().showMessage("Ready")
 
         self.results_figure = Figure()
         self.results_canvas = FigureCanvas(self.results_figure)
@@ -618,12 +652,48 @@ class MainWindow(QMainWindow):
         self.results_info = QTextEdit()
         self.results_info.setReadOnly(True)
 
+        # =====================================================
+        # FINAL LAYOUT: compact params / plot-info splitter
+        # =====================================================
+
+        # Tabs compatte sopra al grafico
+        self.results_processing_tabs.currentChanged.connect(
+            self._on_results_processing_tab_changed
+        )
+
+        # Plot + info splitter
+        plot_info_splitter = QSplitter(Qt.Vertical)
+        plot_info_splitter.setChildrenCollapsible(False)
+
+        # Plot panel
+        plot_container = QWidget()
+        plot_layout = QVBoxLayout(plot_container)
+        plot_layout.setContentsMargins(0, 0, 0, 0)
+        plot_layout.setSpacing(0)
+        plot_layout.addWidget(self.results_canvas)
+
+        # Info panel
+        info_container = QWidget()
+        info_layout = QVBoxLayout(info_container)
+        info_layout.setContentsMargins(0, 0, 0, 0)
+        info_layout.setSpacing(2)
+        info_layout.addWidget(QLabel("Results info"))
+        info_layout.addWidget(self.results_info)
+
+        plot_info_splitter.addWidget(plot_container)
+        plot_info_splitter.addWidget(info_container)
+
+        plot_info_splitter.setStretchFactor(0, 8)
+        plot_info_splitter.setStretchFactor(1, 2)
+        plot_info_splitter.setSizes([800, 180])
+
         layout.addLayout(top_bar)
         layout.addWidget(self.results_processing_tabs)
-        layout.addWidget(self.results_status)
-        layout.addWidget(self.results_canvas, stretch=4)
-        layout.addWidget(QLabel("Results info"))
-        layout.addWidget(self.results_info, stretch=2)
+        layout.addWidget(plot_info_splitter, stretch=1)
+
+        self._on_results_processing_tab_changed(
+            self.results_processing_tabs.currentIndex()
+        )
 
     # =========================================================
     # DATASET MANAGEMENT
@@ -790,7 +860,7 @@ class MainWindow(QMainWindow):
         self._refresh_results_channel_combo()
 
         if not self.state.datasets:
-            self.results_status.setText("No dataset available")
+            self.statusBar().showMessage("No dataset available")
             self.results_info.clear()
             self.results_figure.clear()
             self.results_canvas.draw()
@@ -1740,7 +1810,7 @@ class MainWindow(QMainWindow):
             ])
 
         self.results_info.setPlainText("\n".join(lines))
-        self.results_status.setText("STFT completed")
+        self.statusBar().showMessage("STFT completed")
 
         self.state.last_results = {
             "type": "stft",
@@ -1898,7 +1968,7 @@ class MainWindow(QMainWindow):
             lines.append("")
 
         self.results_info.setPlainText("\n".join(lines))
-        self.results_status.setText("Order cut completed")
+        self.statusBar().showMessage("Order cut completed")
 
         self.state.last_results = {
             "type": "order_cut",
@@ -2029,6 +2099,7 @@ class MainWindow(QMainWindow):
 
         self.results_figure.clear()
 
+
         n = len(outs)
 
         if n == 1:
@@ -2116,7 +2187,7 @@ class MainWindow(QMainWindow):
             lines.append("")
 
         self.results_info.setPlainText("\n".join(lines))
-        self.results_status.setText("Order cut completed")
+        self.statusBar().showMessage("Order cut completed")
 
         self.state.last_results = {
             "type": "order_cut",
@@ -2204,7 +2275,7 @@ class MainWindow(QMainWindow):
             ])
 
         self.results_info.setPlainText("\n".join(lines))
-        self.results_status.setText("Compare order cut completed")
+        self.statusBar().showMessage("Compare order cut completed")
 
         self.state.last_results = {
             "type": "compare_order_cut",
@@ -2255,7 +2326,6 @@ class MainWindow(QMainWindow):
         self._plot_compare_order_cut_results(outs, y_axis_mode, limits)
 
 
-
     def _save_current_figure(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
             self,
@@ -2267,9 +2337,31 @@ class MainWindow(QMainWindow):
         if not path:
             return
 
+        old_size = self.results_figure.get_size_inches().copy()
+
         try:
-            self.results_figure.savefig(path, dpi=300, bbox_inches="tight")
+            try:
+                w = float(self.results_fig_width.text().strip())
+                h = float(self.results_fig_height.text().strip())
+
+                if w > 0 and h > 0:
+                    self.results_figure.set_size_inches(w, h, forward=False)
+            except Exception:
+                pass
+
+            self.results_figure.savefig(
+                path,
+                dpi=300,
+                bbox_inches="tight",
+            )
+
+            self.results_figure.set_size_inches(old_size, forward=False)
+            self.results_canvas.draw_idle()
+
         except Exception as exc:
+            self.results_figure.set_size_inches(old_size, forward=False)
+            self.results_canvas.draw_idle()
+
             QMessageBox.critical(self, "Save figure error", str(exc))
             return
 
@@ -2454,7 +2546,7 @@ class MainWindow(QMainWindow):
                 f"Channel: {compare_title}",
             ])
         )
-        self.results_status.setText("Compare STFT completed")
+        self.statusBar().showMessage("Compare STFT completed")
 
         self.state.last_results = {
             "type": "compare_stft",
@@ -2605,7 +2697,7 @@ class MainWindow(QMainWindow):
             lines.append("")
 
         self.results_info.setPlainText("\n".join(lines))
-        self.results_status.setText("RMS band completed")
+        self.statusBar().showMessage("RMS band completed")
 
         self.state.last_results = {
             "type": "rms_band",
@@ -2729,7 +2821,7 @@ class MainWindow(QMainWindow):
             lines.append("")
 
         self.results_info.setPlainText("\n".join(lines))
-        self.results_status.setText("Compare RMS band completed")
+        self.statusBar().showMessage("Compare RMS band completed")
 
         self.state.last_results = {
             "type": "compare_rms_band",
@@ -3088,3 +3180,55 @@ class MainWindow(QMainWindow):
             raise ValueError("Manual compare requires at least two dataset/channel pairs.")
 
         return pairs
+    
+
+
+    def _on_results_processing_tab_changed(self, index: int) -> None:
+        tab_text = self.results_processing_tabs.tabText(index)
+
+        if tab_text == "Compare":
+            self.results_processing_tabs.setMaximumHeight(360)
+        else:
+            self.results_processing_tabs.setMaximumHeight(160)
+
+
+
+    def _apply_figure_size_from_ui(self) -> None:
+        try:
+            w = float(self.results_fig_width.text().strip())
+            h = float(self.results_fig_height.text().strip())
+
+            if w <= 0 or h <= 0:
+                return
+
+            self.results_figure.set_size_inches(w, h, forward=True)
+
+        except Exception:
+            return
+        
+
+
+    def _on_results_processing_tab_changed(self, index: int) -> None:
+        tab_text = self.results_processing_tabs.tabText(index)
+
+        if tab_text == "Compare":
+            self.results_processing_tabs.setMaximumHeight(360)
+        else:
+            self.results_processing_tabs.setMaximumHeight(170)
+
+
+    def _on_figure_preset_changed(self, index: int) -> None:
+        preset = self.results_fig_preset_combo.currentData()
+
+        if preset is None:
+            self.results_fig_width.setEnabled(True)
+            self.results_fig_height.setEnabled(True)
+            return
+
+        width, height = preset
+
+        self.results_fig_width.setText(f"{width:g}")
+        self.results_fig_height.setText(f"{height:g}")
+
+        self.results_fig_width.setEnabled(False)
+        self.results_fig_height.setEnabled(False)
