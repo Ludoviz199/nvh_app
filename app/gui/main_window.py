@@ -330,16 +330,12 @@ class MainWindow(QMainWindow):
 
         top_bar.addWidget(QLabel("Dataset:"))
         top_bar.addWidget(self.results_dataset_combo)
-
         top_bar.addWidget(QLabel("Channel type:"))
         top_bar.addWidget(self.results_channel_type_combo)
-
         top_bar.addWidget(QLabel("Channel:"))
         top_bar.addWidget(self.results_channel_combo)
-
         top_bar.addWidget(QLabel("Axis:"))
         top_bar.addWidget(self.results_y_axis_combo)
-
         top_bar.addStretch()
 
         # =====================================================
@@ -354,14 +350,15 @@ class MainWindow(QMainWindow):
         self.results_order_tab = QWidget()
         self.results_rms_tab = QWidget()
         self.results_compare_tab = QWidget()
+        self.results_matrix_tab = QWidget()
         self.results_export_tab = QWidget()
 
         self.results_processing_tabs.addTab(self.results_stft_tab, "STFT")
         self.results_processing_tabs.addTab(self.results_order_tab, "Order Cut")
         self.results_processing_tabs.addTab(self.results_rms_tab, "RMS Band")
         self.results_processing_tabs.addTab(self.results_compare_tab, "Compare")
+        self.results_processing_tabs.addTab(self.results_matrix_tab, "Matrix")
         self.results_processing_tabs.addTab(self.results_export_tab, "Export")
-
 
         # =====================================================
         # STFT TAB
@@ -391,10 +388,8 @@ class MainWindow(QMainWindow):
 
         stft_param_bar.addWidget(QLabel("Overlay orders:"))
         stft_param_bar.addWidget(self.results_stft_overlay_orders)
-
         stft_param_bar.addWidget(QLabel("Color mode:"))
         stft_param_bar.addWidget(self.results_color_mode_combo)
-
         stft_param_bar.addStretch()
 
         stft_limits_bar = QHBoxLayout()
@@ -408,19 +403,14 @@ class MainWindow(QMainWindow):
 
         stft_limits_bar.addWidget(QLabel("Y min"))
         stft_limits_bar.addWidget(self.results_rpm_min)
-
         stft_limits_bar.addWidget(QLabel("Y max"))
         stft_limits_bar.addWidget(self.results_rpm_max)
-
         stft_limits_bar.addWidget(QLabel("Freq min [Hz]"))
         stft_limits_bar.addWidget(self.results_freq_min)
-
         stft_limits_bar.addWidget(QLabel("Freq max [Hz]"))
         stft_limits_bar.addWidget(self.results_freq_max)
-
         stft_limits_bar.addWidget(QLabel("Amp min"))
         stft_limits_bar.addWidget(self.results_amp_min)
-
         stft_limits_bar.addWidget(QLabel("Amp max"))
         stft_limits_bar.addWidget(self.results_amp_max)
 
@@ -453,10 +443,8 @@ class MainWindow(QMainWindow):
 
         order_param_bar.addWidget(QLabel("Orders:"))
         order_param_bar.addWidget(self.results_orders)
-
         order_param_bar.addWidget(QLabel("Bandwidth:"))
         order_param_bar.addWidget(self.results_order_bandwidth)
-
         order_param_bar.addStretch()
 
         order_limits_bar = QHBoxLayout()
@@ -468,16 +456,12 @@ class MainWindow(QMainWindow):
 
         order_limits_bar.addWidget(QLabel("X min"))
         order_limits_bar.addWidget(self.results_order_x_min)
-
         order_limits_bar.addWidget(QLabel("X max"))
         order_limits_bar.addWidget(self.results_order_x_max)
-
         order_limits_bar.addWidget(QLabel("Y min"))
         order_limits_bar.addWidget(self.results_order_y_min)
-
         order_limits_bar.addWidget(QLabel("Y max"))
         order_limits_bar.addWidget(self.results_order_y_max)
-
         order_limits_bar.addStretch()
 
         order_layout.addLayout(order_action_bar)
@@ -508,7 +492,6 @@ class MainWindow(QMainWindow):
 
         rms_param_bar.addWidget(QLabel("RMS bands [Hz]:"))
         rms_param_bar.addWidget(self.results_rms_bands)
-
         rms_param_bar.addStretch()
 
         rms_layout.addLayout(rms_action_bar)
@@ -539,13 +522,10 @@ class MainWindow(QMainWindow):
 
         compare_top_bar.addWidget(QLabel("Analysis:"))
         compare_top_bar.addWidget(self.compare_analysis_type_combo)
-
         compare_top_bar.addWidget(QLabel("Reference dataset:"))
         compare_top_bar.addWidget(self.compare_reference_dataset_combo)
-
         compare_top_bar.addWidget(QLabel("Match mode:"))
         compare_top_bar.addWidget(self.compare_match_mode_combo)
-
         compare_top_bar.addWidget(self.btn_prepare_manual_match)
         compare_top_bar.addWidget(self.btn_run_advanced_compare)
         compare_top_bar.addStretch()
@@ -562,16 +542,12 @@ class MainWindow(QMainWindow):
 
         compare_params_bar.addWidget(QLabel("STFT overlay orders:"))
         compare_params_bar.addWidget(self.compare_stft_overlay_orders)
-
         compare_params_bar.addWidget(QLabel("OC orders:"))
         compare_params_bar.addWidget(self.compare_orders)
-
         compare_params_bar.addWidget(QLabel("OC bandwidth:"))
         compare_params_bar.addWidget(self.compare_order_bandwidth)
-
         compare_params_bar.addWidget(QLabel("RMS bands:"))
         compare_params_bar.addWidget(self.compare_rms_bands)
-
         compare_params_bar.addStretch()
 
         self.compare_manual_table = QTableWidget(0, 3)
@@ -589,6 +565,84 @@ class MainWindow(QMainWindow):
         compare_layout.addWidget(self.compare_manual_table)
 
         # =====================================================
+        # MATRIX TAB
+        # =====================================================
+        matrix_layout = QVBoxLayout(self.results_matrix_tab)
+
+        matrix_top_bar = QHBoxLayout()
+
+        self.matrix_analysis_type_combo = QComboBox()
+        self.matrix_analysis_type_combo.addItems(["STFT"])
+
+        self.btn_prepare_matrix_compare = QPushButton("Prepare STFT matrix")
+        self.btn_prepare_matrix_compare.clicked.connect(self._populate_compare_matrix_table)
+
+        self.btn_run_matrix_compare_stft = QPushButton("Run STFT matrix")
+        self.btn_run_matrix_compare_stft.clicked.connect(self._run_matrix_compare_stft)
+
+        matrix_top_bar.addWidget(QLabel("Analysis:"))
+        matrix_top_bar.addWidget(self.matrix_analysis_type_combo)
+        matrix_top_bar.addWidget(self.btn_prepare_matrix_compare)
+        matrix_top_bar.addWidget(self.btn_run_matrix_compare_stft)
+        matrix_top_bar.addStretch()
+
+        matrix_help_label = QLabel(
+            "Matrix compare uses the datasets selected in the Compare tab.\n"
+            "Rows = datasets, columns = selected channels."
+        )
+
+        self.compare_matrix_table = QTableWidget(0, 3)
+        self.compare_matrix_table.setHorizontalHeaderLabels(
+            ["Dataset", "Channels", "Dataset ID"]
+        )
+        self.compare_matrix_table.setColumnHidden(2, True)
+        self.compare_matrix_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+
+        matrix_layout.addLayout(matrix_top_bar)
+        matrix_layout.addWidget(matrix_help_label)
+
+        matrix_limits_bar = QHBoxLayout()
+
+        self.matrix_rpm_min = QLineEdit()
+        self.matrix_rpm_max = QLineEdit()
+
+        self.matrix_freq_min = QLineEdit()
+        self.matrix_freq_max = QLineEdit()
+
+        self.matrix_amp_min = QLineEdit()
+        self.matrix_amp_max = QLineEdit()
+
+        self.matrix_color_mode = QComboBox()
+        self.matrix_color_mode.addItem("Full range", "full")
+        self.matrix_color_mode.addItem("Percentile 99", "p99")
+        self.matrix_color_mode.addItem("Manual", "manual")
+
+        matrix_limits_bar.addWidget(QLabel("Y min"))
+        matrix_limits_bar.addWidget(self.matrix_rpm_min)
+
+        matrix_limits_bar.addWidget(QLabel("Y max"))
+        matrix_limits_bar.addWidget(self.matrix_rpm_max)
+
+        matrix_limits_bar.addWidget(QLabel("Freq min"))
+        matrix_limits_bar.addWidget(self.matrix_freq_min)
+
+        matrix_limits_bar.addWidget(QLabel("Freq max"))
+        matrix_limits_bar.addWidget(self.matrix_freq_max)
+
+        matrix_limits_bar.addWidget(QLabel("Amp min"))
+        matrix_limits_bar.addWidget(self.matrix_amp_min)
+
+        matrix_limits_bar.addWidget(QLabel("Amp max"))
+        matrix_limits_bar.addWidget(self.matrix_amp_max)
+
+        matrix_limits_bar.addWidget(QLabel("Color"))
+        matrix_limits_bar.addWidget(self.matrix_color_mode)
+
+        matrix_layout.addLayout(matrix_limits_bar)
+
+        matrix_layout.addWidget(self.compare_matrix_table)
+
+        # =====================================================
         # EXPORT TAB
         # =====================================================
         export_layout = QVBoxLayout(self.results_export_tab)
@@ -600,7 +654,7 @@ class MainWindow(QMainWindow):
 
         self.btn_save_current_figure = QPushButton("Save figure")
         self.btn_save_current_figure.clicked.connect(self._save_current_figure)
-        
+
         self.results_fig_preset_combo = QComboBox()
         self.results_fig_preset_combo.addItem("Presentation 16:9", (16.0, 9.0))
         self.results_fig_preset_combo.addItem("Large compare 18x10", (18.0, 10.0))
@@ -609,7 +663,9 @@ class MainWindow(QMainWindow):
         self.results_fig_preset_combo.addItem("A4 landscape", (11.7, 8.3))
         self.results_fig_preset_combo.addItem("A4 portrait", (8.3, 11.7))
         self.results_fig_preset_combo.addItem("Custom", None)
-        self.results_fig_preset_combo.currentIndexChanged.connect(self._on_figure_preset_changed)
+        self.results_fig_preset_combo.currentIndexChanged.connect(
+            self._on_figure_preset_changed
+        )
 
         self.results_fig_width = QLineEdit("12")
         self.results_fig_height = QLineEdit("8")
@@ -620,10 +676,8 @@ class MainWindow(QMainWindow):
         export_action_bar.addWidget(self.results_fig_preset_combo)
         export_action_bar.addWidget(QLabel("Fig width [in]:"))
         export_action_bar.addWidget(self.results_fig_width)
-
         export_action_bar.addWidget(QLabel("Fig height [in]:"))
         export_action_bar.addWidget(self.results_fig_height)
-
         export_action_bar.addStretch()
 
         export_layout.addLayout(export_action_bar)
@@ -632,10 +686,13 @@ class MainWindow(QMainWindow):
                 "Export last results saves the last computed STFT / Order Cut / RMS data.\n"
                 "Save figure exports the current plot as PNG/JPG/PDF/SVG.\n\n"
                 "Suggested figure sizes:\n"
-                "16 x 9 in  - widescreen report\t 12 x 8 in  - technical document\t 18 x 10 in - large STFT compare / 2x2 plots\t 8 x 6 in   - single plot"
+                "16 x 9 in  - widescreen report\n"
+                "12 x 8 in  - technical document\n"
+                "18 x 10 in - large STFT compare / 2x2 plots\n"
+                "8 x 6 in   - single plot"
             )
         )
-        
+
         self._on_figure_preset_changed(self.results_fig_preset_combo.currentIndex())
 
         export_layout.addStretch()
@@ -655,24 +712,15 @@ class MainWindow(QMainWindow):
         # =====================================================
         # FINAL LAYOUT: compact params / plot-info splitter
         # =====================================================
-
-        # Tabs compatte sopra al grafico
-        self.results_processing_tabs.currentChanged.connect(
-            self._on_results_processing_tab_changed
-        )
-
-        # Plot + info splitter
         plot_info_splitter = QSplitter(Qt.Vertical)
         plot_info_splitter.setChildrenCollapsible(False)
 
-        # Plot panel
         plot_container = QWidget()
         plot_layout = QVBoxLayout(plot_container)
         plot_layout.setContentsMargins(0, 0, 0, 0)
         plot_layout.setSpacing(0)
         plot_layout.addWidget(self.results_canvas)
 
-        # Info panel
         info_container = QWidget()
         info_layout = QVBoxLayout(info_container)
         info_layout.setContentsMargins(0, 0, 0, 0)
@@ -694,7 +742,6 @@ class MainWindow(QMainWindow):
         self._on_results_processing_tab_changed(
             self.results_processing_tabs.currentIndex()
         )
-
     # =========================================================
     # DATASET MANAGEMENT
     # =========================================================
@@ -1879,103 +1926,6 @@ class MainWindow(QMainWindow):
 
         self._plot_order_cut_results(outs, y_axis_mode, limits)
     
-    def _plot_order_cut_results(self, outs: list[dict], y_axis_mode: str, limits: dict) -> None:
-        if not outs:
-            QMessageBox.warning(self, "Order Cut", "No results to plot")
-            return
-
-        self.results_figure.clear()
-
-        n = len(outs)
-
-        if n == 1:
-            ncols = 1
-        elif n <= 4:
-            ncols = 2
-        else:
-            ncols = 3
-
-        nrows = int(np.ceil(n / ncols))
-
-        amplitude_label = "Amplitude"
-        if y_axis_mode == "rpm":
-            x_label = "RPM"
-        elif y_axis_mode == "time":
-            x_label = "Time [s]"
-        else:
-            x_label = "Frequency [Hz]"
-
-        for i, out in enumerate(outs):
-            ch = out["channel_info"]
-            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
-
-            for order_result in out["orders"]:
-                if y_axis_mode == "time":
-                    x = order_result["x_time"]
-                else:
-                    x = order_result["x_rpm"]
-
-                y = order_result["y"]
-                amplitude_label = order_result["amplitude_label"]
-
-                ax.plot(x, y, label=f"{order_result['order']:g}X")
-
-            ax.set_title(f"{ch['signal_key']} | {ch['name']}")
-            ax.set_xlabel(x_label)
-            ax.set_ylabel(amplitude_label)
-            ax.grid(True)
-            ax.legend(fontsize=8)
-
-            if limits["x_min"] is not None or limits["x_max"] is not None:
-                ax.set_xlim(
-                    left=limits["x_min"] if limits["x_min"] is not None else None,
-                    right=limits["x_max"] if limits["x_max"] is not None else None,
-                )
-
-            if limits["y_min"] is not None or limits["y_max"] is not None:
-                ax.set_ylim(
-                    bottom=limits["y_min"] if limits["y_min"] is not None else None,
-                    top=limits["y_max"] if limits["y_max"] is not None else None,
-                )
-
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-
-        lines = [
-            "Order cut completed",
-            f"Channels plotted: {len(outs)}",
-            f"X axis: {x_label}",
-            "",
-        ]
-
-        for out in outs:
-            ch = out["channel_info"]
-            lines.extend([
-                f"Signal key: {ch['signal_key']}",
-                f"Name: {ch['name']}",
-                f"Type: {ch['channel_type']}",
-                f"Unit: {ch['unit']}",
-                f"Group: {ch['group']}",
-                f"Axis: {ch['axis']}",
-                "Orders:",
-            ])
-
-            for order_result in out["orders"]:
-                lines.append(
-                    f"- {order_result['order']:g}X | points={len(order_result['y'])} | scaling={order_result['scaling']}"
-                )
-
-            lines.append("")
-
-        self.results_info.setPlainText("\n".join(lines))
-        self.statusBar().showMessage("Order cut completed")
-
-        self.state.last_results = {
-            "type": "order_cut",
-            "data": outs,
-            "x_axis_mode": y_axis_mode,
-        }
-
 
     def _export_last_results(self) -> None:
         last = getattr(self.state, "last_results", None)
@@ -3182,36 +3132,10 @@ class MainWindow(QMainWindow):
         return pairs
     
 
-
     def _on_results_processing_tab_changed(self, index: int) -> None:
         tab_text = self.results_processing_tabs.tabText(index)
 
-        if tab_text == "Compare":
-            self.results_processing_tabs.setMaximumHeight(360)
-        else:
-            self.results_processing_tabs.setMaximumHeight(160)
-
-
-
-    def _apply_figure_size_from_ui(self) -> None:
-        try:
-            w = float(self.results_fig_width.text().strip())
-            h = float(self.results_fig_height.text().strip())
-
-            if w <= 0 or h <= 0:
-                return
-
-            self.results_figure.set_size_inches(w, h, forward=True)
-
-        except Exception:
-            return
-        
-
-
-    def _on_results_processing_tab_changed(self, index: int) -> None:
-        tab_text = self.results_processing_tabs.tabText(index)
-
-        if tab_text == "Compare":
+        if tab_text in {"Compare", "Matrix"}:
             self.results_processing_tabs.setMaximumHeight(360)
         else:
             self.results_processing_tabs.setMaximumHeight(170)
@@ -3232,3 +3156,319 @@ class MainWindow(QMainWindow):
 
         self.results_fig_width.setEnabled(False)
         self.results_fig_height.setEnabled(False)
+
+
+
+    def _populate_compare_matrix_table(self) -> None:
+        self.compare_matrix_table.setRowCount(0)
+
+        try:
+            datasets = self._get_compare_datasets_from_ui()
+        except Exception as exc:
+            QMessageBox.warning(self, "STFT matrix", str(exc))
+            return
+
+        channel_type = self.results_channel_type_combo.currentText()
+
+        for row, ds in enumerate(datasets):
+            cfg = self.state.analysis_config.get(ds["id"])
+            if cfg is None:
+                continue
+
+            try:
+                channels = get_available_stft_channels(
+                    dataset=ds,
+                    dataset_cfg=cfg,
+                    channel_type=channel_type,
+                )
+            except Exception:
+                channels = []
+
+            self.compare_matrix_table.insertRow(row)
+
+            dataset_item = QTableWidgetItem(ds["name"])
+            dataset_item.setFlags(dataset_item.flags() & ~Qt.ItemIsEditable)
+            self.compare_matrix_table.setItem(row, 0, dataset_item)
+
+            channel_list = QListWidget()
+            channel_list.setSelectionMode(QAbstractItemView.MultiSelection)
+
+            for idx, ch in enumerate(channels):
+                label = (
+                    f"{idx} | {ch['signal_key']} | {ch['name']} | "
+                    f"group={ch.get('group') or '-'} | axis={ch.get('axis') or '-'}"
+                )
+                item = QListWidgetItem(label)
+                item.setData(Qt.UserRole, idx)
+                channel_list.addItem(item)
+
+            self.compare_matrix_table.setCellWidget(row, 1, channel_list)
+
+            id_item = QTableWidgetItem(ds["id"])
+            id_item.setFlags(id_item.flags() & ~Qt.ItemIsEditable)
+            self.compare_matrix_table.setItem(row, 2, id_item)
+
+        self.compare_matrix_table.resizeRowsToContents()
+
+
+    def _get_matrix_compare_pairs(self) -> list[dict]:
+        pairs = []
+
+        for row in range(self.compare_matrix_table.rowCount()):
+            dataset_id_item = self.compare_matrix_table.item(row, 2)
+            channel_list = self.compare_matrix_table.cellWidget(row, 1)
+
+            if dataset_id_item is None or channel_list is None:
+                continue
+
+            dataset_id = dataset_id_item.text()
+
+            ds = None
+            for dataset in self.state.datasets:
+                if dataset["id"] == dataset_id:
+                    ds = dataset
+                    break
+
+            if ds is None:
+                continue
+
+            selected_channels = []
+            for item in channel_list.selectedItems():
+                selected_channels.append(int(item.data(Qt.UserRole)))
+
+            for ch_idx in selected_channels:
+                pairs.append(
+                    {
+                        "dataset": ds,
+                        "channel_index": ch_idx,
+                        "row": row,
+                    }
+                )
+
+        if not pairs:
+            raise ValueError("Select at least one channel in the STFT matrix table.")
+
+        return pairs
+    
+    def _run_matrix_compare_stft(self) -> None:
+        try:
+            pairs = self._get_matrix_compare_pairs()
+
+            channel_type = self.results_channel_type_combo.currentText()
+            y_axis_mode = self.results_y_axis_combo.currentData()
+            limits = self._read_matrix_limits()
+
+            outs = []
+
+            for pair in pairs:
+                ds = pair["dataset"]
+
+                cfg = self.state.analysis_config.get(ds["id"])
+                if cfg is None:
+                    continue
+
+                out = run_stft_for_channel(
+                    dataset=ds,
+                    dataset_cfg=cfg,
+                    channel_type=channel_type,
+                    channel_index=pair["channel_index"],
+                    y_axis_mode=y_axis_mode,
+                )
+
+                out["dataset_name"] = ds["name"]
+                out["matrix_row"] = pair["row"]
+                outs.append(out)
+
+            if not outs:
+                QMessageBox.warning(self, "STFT matrix", "No STFT results generated.")
+                return
+
+        except Exception as exc:
+            QMessageBox.critical(self, "STFT matrix error", str(exc))
+            return
+
+        self._plot_stft_matrix_results(outs, limits)
+
+    def _plot_stft_matrix_results(self, outs: list[dict], limits: dict) -> None:
+        if not outs:
+            QMessageBox.warning(self, "STFT matrix", "No results to plot")
+            return
+
+        self.results_figure.clear()
+
+        dataset_names = []
+        channel_labels = []
+
+        for out in outs:
+            ds_name = out.get("dataset_name", "dataset")
+            ch = out["channel_info"]
+            ch_label = f"{ch.get('group') or ch['signal_key']} {ch.get('axis') or ''}".strip()
+
+            if ds_name not in dataset_names:
+                dataset_names.append(ds_name)
+
+            if ch_label not in channel_labels:
+                channel_labels.append(ch_label)
+
+        nrows = len(dataset_names)
+        ncols = len(channel_labels)
+
+        color_mode = limits.get("color_mode", "full")
+
+        if color_mode == "manual":
+            global_vmin = limits["amp_min"]
+            global_vmax = limits["amp_max"]
+        elif color_mode == "p99":
+            all_values = np.concatenate([out["S"].ravel() for out in outs])
+            global_vmin = np.nanpercentile(all_values, 1)
+            global_vmax = np.nanpercentile(all_values, 99)
+        else:
+            all_values = np.concatenate([out["S"].ravel() for out in outs])
+            global_vmin = np.nanmin(all_values)
+            global_vmax = np.nanmax(all_values)
+
+        try:
+            overlay_text = getattr(
+                self,
+                "_active_stft_overlay_orders_text",
+                None,
+            ) or self.compare_stft_overlay_orders.text()
+            overlay_orders = parse_orders(overlay_text)
+        except Exception:
+            overlay_orders = []
+
+        n_orders = max(len(overlay_orders), 1)
+        gray_levels = np.linspace(0.1, 0.8, n_orders)
+        order_colors = [(g, g, g) for g in gray_levels]
+
+        for out in outs:
+            ds_name = out.get("dataset_name", "dataset")
+            ch = out["channel_info"]
+            ch_label = f"{ch.get('group') or ch['signal_key']} {ch.get('axis') or ''}".strip()
+
+            row = dataset_names.index(ds_name)
+            col = channel_labels.index(ch_label)
+
+            ax = self.results_figure.add_subplot(nrows, ncols, row * ncols + col + 1)
+
+            f = out["f"]
+            y_axis = out["y_axis"]
+            S = out["S"]
+
+            mesh = ax.pcolormesh(
+                f,
+                y_axis,
+                S,
+                shading="auto",
+                cmap="jet",
+                vmin=global_vmin,
+                vmax=global_vmax,
+            )
+
+            if row == 0:
+                ax.set_title(ch_label)
+
+            if col == 0:
+                ax.set_ylabel(f"{ds_name}\n{out.get('y_axis_label', 'Y')}")
+            else:
+                ax.set_ylabel("")
+
+            if row == nrows - 1:
+                ax.set_xlabel("Frequency [Hz]")
+            else:
+                ax.set_xlabel("")
+
+            if limits["freq_min"] is not None or limits["freq_max"] is not None:
+                ax.set_xlim(
+                    left=limits["freq_min"] if limits["freq_min"] is not None else np.nanmin(f),
+                    right=limits["freq_max"] if limits["freq_max"] is not None else np.nanmax(f),
+                )
+
+            if limits["rpm_min"] is not None or limits["rpm_max"] is not None:
+                ax.set_ylim(
+                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(y_axis),
+                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(y_axis),
+                )
+
+            if overlay_orders:
+                if out.get("y_axis_mode") == "rpm":
+                    rpm_for_overlay = y_axis
+
+                    for i_order, order in enumerate(overlay_orders):
+                        freq_line = order * rpm_for_overlay / 60.0
+                        ax.plot(
+                            freq_line,
+                            rpm_for_overlay,
+                            linestyle="--",
+                            linewidth=1.1,
+                            color=order_colors[i_order % len(order_colors)],
+                            label=f"{order:g}X",
+                        )
+
+                elif out.get("y_axis_mode") == "time":
+                    rpm_for_overlay = out.get("rpm_stft")
+                    t_for_overlay = out.get("t_stft")
+
+                    if rpm_for_overlay is not None and t_for_overlay is not None:
+                        for i_order, order in enumerate(overlay_orders):
+                            freq_line = order * rpm_for_overlay / 60.0
+                            ax.plot(
+                                freq_line,
+                                t_for_overlay,
+                                linestyle="--",
+                                linewidth=1.1,
+                                color=order_colors[i_order % len(order_colors)],
+                                label=f"{order:g}X",
+                            )
+
+        cbar = self.results_figure.colorbar(
+            mesh,
+            ax=self.results_figure.axes,
+            shrink=0.85,
+        )
+        cbar.set_label(outs[0].get("amplitude_label", "Amplitude"))
+
+        self.results_figure.suptitle("STFT matrix compare")
+        self.results_figure.tight_layout()
+        self.results_canvas.draw()
+
+        self.results_info.setPlainText(
+            "\n".join([
+                "STFT matrix compare completed",
+                f"Datasets: {len(dataset_names)}",
+                f"Channels: {len(channel_labels)}",
+                f"Plots: {len(outs)}",
+            ])
+        )
+
+        self.statusBar().showMessage("STFT matrix compare completed")
+
+        self.state.last_results = {
+            "type": "stft_matrix_compare",
+            "data": outs,
+        }
+
+
+        def _read_matrix_limits(self):
+
+            def read_float(widget):
+                txt = widget.text().strip()
+
+                if txt == "":
+                    return None
+
+                return float(txt)
+
+            return {
+
+                "rpm_min": read_float(self.matrix_rpm_min),
+                "rpm_max": read_float(self.matrix_rpm_max),
+
+                "freq_min": read_float(self.matrix_freq_min),
+                "freq_max": read_float(self.matrix_freq_max),
+
+                "amp_min": read_float(self.matrix_amp_min),
+                "amp_max": read_float(self.matrix_amp_max),
+
+                "color_mode": self.matrix_color_mode.currentData(),
+            }
