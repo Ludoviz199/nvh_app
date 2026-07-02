@@ -1,0 +1,14 @@
+NVH App refactor release 0.8
+
+Changes:
+- Added app/plotting package.
+- Moved STFT, compare STFT, order cut, RMS band, and STFT matrix plotting logic to app/plotting/results_plots.py.
+- main_window.py now delegates plotting to dedicated plotting functions.
+- Added dedicated Matrix tab and matrix-specific limits.
+- Matrix STFT compare now uses a GridSpec-based layout with external colorbar, dataset row labels, channel column headers, and shared color scale.
+- Removed duplicate plotting methods and obsolete figure-size application during preview.
+
+Notes:
+- Replace your current app folder with this app folder.
+- Keep your .venv outside the replacement.
+- Save/export figure dimensions affect only saved figures, not the GUI preview.
