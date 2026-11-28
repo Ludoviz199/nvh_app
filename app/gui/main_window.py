@@ -10,6 +10,16 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 
+from app.plotting.matrix_plot import plot_stft_matrix_results
+from app.plotting.results_plots import (
+    plot_stft_results,
+    plot_compare_stft_results,
+    plot_order_cut_results,
+    plot_compare_order_cut_results,
+    plot_rms_band_results,
+    plot_compare_rms_band_results,
+)
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -580,14 +590,22 @@ class MainWindow(QMainWindow):
         self.btn_run_matrix_compare_stft = QPushButton("Run STFT matrix")
         self.btn_run_matrix_compare_stft.clicked.connect(self._run_matrix_compare_stft)
 
+        self.matrix_channel_type = QComboBox()
+        self.matrix_channel_type.addItems(["acc", "mic"])
+        self.matrix_overlay_orders = QLineEdit("1, 2, 3")
+
         matrix_top_bar.addWidget(QLabel("Analysis:"))
         matrix_top_bar.addWidget(self.matrix_analysis_type_combo)
+        matrix_top_bar.addWidget(QLabel("Channel type:"))
+        matrix_top_bar.addWidget(self.matrix_channel_type)
+        matrix_top_bar.addWidget(QLabel("Overlay orders:"))
+        matrix_top_bar.addWidget(self.matrix_overlay_orders)
         matrix_top_bar.addWidget(self.btn_prepare_matrix_compare)
         matrix_top_bar.addWidget(self.btn_run_matrix_compare_stft)
         matrix_top_bar.addStretch()
 
         matrix_help_label = QLabel(
-            "Matrix compare uses the datasets selected in the Compare tab.\n"
+            "Select channels from the datasets configured for analysis.\n"
             "Rows = datasets, columns = selected channels."
         )
 
@@ -595,6 +613,7 @@ class MainWindow(QMainWindow):
         self.compare_matrix_table.setHorizontalHeaderLabels(
             ["Dataset", "Channels", "Dataset ID"]
         )
+        self.matrix_channel_type.currentIndexChanged.connect(lambda _: self.compare_matrix_table.setRowCount(0))
         self.compare_matrix_table.setColumnHidden(2, True)
         self.compare_matrix_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
 
@@ -888,6 +907,7 @@ class MainWindow(QMainWindow):
         self._refresh_analysis_tab()
         self._refresh_results_tab()
         self._refresh_compare_tab()
+        self.compare_matrix_table.setRowCount(0)
 
     def _refresh_results_tab(self) -> None:
         self.results_dataset_combo.blockSignals(True)
@@ -982,6 +1002,18 @@ class MainWindow(QMainWindow):
             "x_max": self._parse_optional_float_from_text(self.results_order_x_max.text()),
             "y_min": self._parse_optional_float_from_text(self.results_order_y_min.text()),
             "y_max": self._parse_optional_float_from_text(self.results_order_y_max.text()),
+        }
+
+
+    def _read_matrix_limits(self) -> dict:
+        return {
+            "rpm_min": self._parse_optional_float_from_text(self.matrix_rpm_min.text()),
+            "rpm_max": self._parse_optional_float_from_text(self.matrix_rpm_max.text()),
+            "freq_min": self._parse_optional_float_from_text(self.matrix_freq_min.text()),
+            "freq_max": self._parse_optional_float_from_text(self.matrix_freq_max.text()),
+            "amp_min": self._parse_optional_float_from_text(self.matrix_amp_min.text()),
+            "amp_max": self._parse_optional_float_from_text(self.matrix_amp_max.text()),
+            "color_mode": self.matrix_color_mode.currentData(),
         }
 
     def _refresh_datasets(self) -> None:
@@ -1713,157 +1745,29 @@ class MainWindow(QMainWindow):
 
         self._plot_stft_results(outs, limits)
 
+    def _display_plot_result(self, info: str) -> None:
+        self.results_canvas.draw()
+        self.results_info.setPlainText(info)
+        if info:
+            self.statusBar().showMessage(info.splitlines()[0])
+
     def _plot_stft_results(self, outs: list[dict], limits: dict) -> None:
         if not outs:
             QMessageBox.warning(self, "STFT", "No STFT results to plot")
             return
 
-        self.results_figure.clear()
-
-        n = len(outs)
-
-        if n == 1:
-            ncols = 1
-        elif n <= 4:
-            ncols = 2
-        else:
-            ncols = 3
-
-        nrows = int(np.ceil(n / ncols))
-
-        axes = []
-        for i, out in enumerate(outs):
-            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
-            axes.append(ax)
-
-            f = out["f"]
-            y_axis = out["y_axis"]
-            y_label = out.get("y_axis_label", "Y")
-            S = out["S"]
-            ch = out["channel_info"]
-
-            color_mode = limits.get("color_mode", "full")
-
-            if color_mode == "full":
-                vmin = np.nanmin(S)
-                vmax = np.nanmax(S)
-
-            elif color_mode == "p99":
-                vmin = np.nanpercentile(S, 1)
-                vmax = np.nanpercentile(S, 99)
-
-            else:  # manual
-                vmin = limits["amp_min"]
-                vmax = limits["amp_max"]
-
-            mesh = ax.pcolormesh(
-                f,
-                y_axis,
-                S,
-                shading="auto",
-                cmap="jet",
-                vmin=vmin,
-                vmax=vmax,
-            )
-
-            ax.set_title(f"{ch['signal_key']} | {ch['name']}")
-            ax.set_ylabel(y_label)
-
-            if limits["freq_min"] is not None or limits["freq_max"] is not None:
-                ax.set_xlim(
-                    left=limits["freq_min"] if limits["freq_min"] is not None else np.nanmin(f),
-                    right=limits["freq_max"] if limits["freq_max"] is not None else np.nanmax(f),
-                )
-
-            if limits["rpm_min"] is not None or limits["rpm_max"] is not None:
-                ax.set_ylim(
-                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(y_axis),
-                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(y_axis),
-                )
-
-            cbar = self.results_figure.colorbar(mesh, ax=ax)
-            cbar.set_label(out.get("amplitude_label", "Amplitude"))
-
-            try:
-                overlay_orders = parse_orders(self.results_stft_overlay_orders.text())
-            except Exception:
-                overlay_orders = []
-
-            if overlay_orders:
-                n_orders = max(len(overlay_orders), 1)
-                gray_levels = np.linspace(0.1, 0.8, n_orders)
-                order_colors = [(g, g, g) for g in gray_levels]
-
-                if out.get("y_axis_mode") == "rpm":
-                    rpm_for_overlay = y_axis
-
-                    for i_order, order in enumerate(overlay_orders):
-                        freq_line = order * rpm_for_overlay / 60.0
-                        ax.plot(
-                            freq_line,
-                            rpm_for_overlay,
-                            linestyle="--",
-                            linewidth=1.3,
-                            color=order_colors[i_order % len(order_colors)],
-                            label=f"{order:g}X",
-                        )
-
-                elif out.get("y_axis_mode") == "time":
-                    rpm_for_overlay = out.get("rpm_stft")
-                    t_for_overlay = out.get("t_stft")
-
-                    if rpm_for_overlay is not None and t_for_overlay is not None:
-                        for i_order, order in enumerate(overlay_orders):
-                            freq_line = order * rpm_for_overlay / 60.0
-                            ax.plot(
-                                freq_line,
-                                t_for_overlay,
-                                linestyle="--",
-                                linewidth=1.3,
-                                color=order_colors[i_order % len(order_colors)],
-                                label=f"{order:g}X",
-                            )
-
-            if overlay_orders:
-                ax.legend(fontsize=8)
-
-        axes[-1].set_xlabel("Frequency [Hz]")
-
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-        
-
-        lines = [
-            f"STFT completed",
-            f"Channels plotted: {n}",
-            "",
-        ]
-
-        for out in outs:
-            ch = out["channel_info"]
-            S = out["S"]
-            lines.extend([
-                f"Signal key: {ch['signal_key']}",
-                f"Name: {ch['name']}",
-                f"Type: {ch['channel_type']}",
-                f"Unit: {ch['unit']}",
-                f"Group: {ch['group']}",
-                f"Axis: {ch['axis']}",
-                f"Scaling: {out.get('scaling')}",
-                f"Y axis: {out.get('y_axis_label')}",
-                f"Amplitude label: {out.get('amplitude_label')}",
-                f"STFT shape: {S.shape}",
-                "",
-            ])
-
-        self.results_info.setPlainText("\n".join(lines))
-        self.statusBar().showMessage("STFT completed")
+        info = plot_stft_results(
+            figure=self.results_figure,
+            outs=outs,
+            limits=limits,
+            overlay_text=self.results_stft_overlay_orders.text(),
+        )
+        self._display_plot_result(info)
 
         self.state.last_results = {
             "type": "stft",
             "data": outs,
         }
-
 
     def _run_order_cut_preview(self) -> None:
         dataset_id = self.results_dataset_combo.currentData()
@@ -2047,97 +1951,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Order Cut", "No results to plot")
             return
 
-        self.results_figure.clear()
-
-
-        n = len(outs)
-
-        if n == 1:
-            ncols = 1
-        elif n <= 4:
-            ncols = 2
-        else:
-            ncols = 3
-
-        nrows = int(np.ceil(n / ncols))
-
-        amplitude_label = "Amplitude"
-
-        if y_axis_mode == "rpm":
-            x_label = "RPM"
-        elif y_axis_mode == "time":
-            x_label = "Time [s]"
-        elif y_axis_mode == "frequency":
-            x_label = "Frequency [Hz]"
-        else:
-            x_label = "RPM"
-
-        for i, out in enumerate(outs):
-            ch = out["channel_info"]
-            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
-
-            for order_result in out["orders"]:
-                if y_axis_mode == "time":
-                    x = order_result["x_time"]
-                elif y_axis_mode == "frequency":
-                    x = order_result["order"] * order_result["x_rpm"] / 60.0
-                else:
-                    x = order_result["x_rpm"]
-
-                y = order_result["y"]
-                amplitude_label = order_result["amplitude_label"]
-
-                ax.plot(x, y, label=f"{order_result['order']:g}X")
-
-            ax.set_title(f"{ch['signal_key']} | {ch['name']}")
-            ax.set_xlabel(x_label)
-            ax.set_ylabel(amplitude_label)
-            ax.grid(True)
-            ax.legend(fontsize=8)
-
-            if limits["x_min"] is not None or limits["x_max"] is not None:
-                ax.set_xlim(
-                    left=limits["x_min"] if limits["x_min"] is not None else None,
-                    right=limits["x_max"] if limits["x_max"] is not None else None,
-                )
-
-            if limits["y_min"] is not None or limits["y_max"] is not None:
-                ax.set_ylim(
-                    bottom=limits["y_min"] if limits["y_min"] is not None else None,
-                    top=limits["y_max"] if limits["y_max"] is not None else None,
-                )
-
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-
-        lines = [
-            "Order cut completed",
-            f"Channels plotted: {len(outs)}",
-            f"X axis: {x_label}",
-            "",
-        ]
-
-        for out in outs:
-            ch = out["channel_info"]
-            lines.extend([
-                f"Signal key: {ch['signal_key']}",
-                f"Name: {ch['name']}",
-                f"Type: {ch['channel_type']}",
-                f"Unit: {ch['unit']}",
-                f"Group: {ch['group']}",
-                f"Axis: {ch['axis']}",
-                "Orders:",
-            ])
-
-            for order_result in out["orders"]:
-                lines.append(
-                    f"- {order_result['order']:g}X | points={len(order_result['y'])} | scaling={order_result['scaling']}"
-                )
-
-            lines.append("")
-
-        self.results_info.setPlainText("\n".join(lines))
-        self.statusBar().showMessage("Order cut completed")
+        info = plot_order_cut_results(
+            figure=self.results_figure,
+            outs=outs,
+            x_axis_mode=y_axis_mode,
+            limits=limits,
+        )
+        self._display_plot_result(info)
 
         self.state.last_results = {
             "type": "order_cut",
@@ -2145,94 +1965,24 @@ class MainWindow(QMainWindow):
             "x_axis_mode": y_axis_mode,
         }
 
-
     def _plot_compare_order_cut_results(self, outs: list[dict], y_axis_mode: str, limits: dict) -> None:
-        self.results_figure.clear()
+        if not outs:
+            QMessageBox.warning(self, "Compare Order Cut", "No results to plot")
+            return
 
-        ax = self.results_figure.add_subplot(111)
-
-        if y_axis_mode == "rpm":
-            x_label = "RPM"
-        elif y_axis_mode == "time":
-            x_label = "Time [s]"
-        elif y_axis_mode == "frequency":
-            x_label = "Frequency [Hz]"
-        else:
-            x_label = "RPM"
-
-        amplitude_label = "Amplitude"
-
-        for out in outs:
-            dataset_name = out.get("dataset_name", "dataset")
-
-            for order_result in out["orders"]:
-                if y_axis_mode == "time":
-                    x = order_result["x_time"]
-                elif y_axis_mode == "frequency":
-                    x = order_result["order"] * order_result["x_rpm"] / 60.0
-                else:
-                    x = order_result["x_rpm"]
-
-                y = order_result["y"]
-                amplitude_label = order_result["amplitude_label"]
-
-                ax.plot(
-                    x,
-                    y,
-                    label=f"{dataset_name} - {order_result['order']:g}X",
-                )
-
-        first_ch = outs[0]["channel_info"]
-        compare_title = f"{first_ch.get('group') or 'group'} {first_ch.get('axis') or ''}".strip()
-        ax.set_title(f"Compare Order Cut - {compare_title}")
-        ax.set_xlabel(x_label)
-        ax.set_ylabel(amplitude_label)
-        ax.grid(True)
-        ax.legend(fontsize=8)
-
-        if limits["x_min"] is not None or limits["x_max"] is not None:
-            ax.set_xlim(
-                left=limits["x_min"] if limits["x_min"] is not None else None,
-                right=limits["x_max"] if limits["x_max"] is not None else None,
-            )
-
-        if limits["y_min"] is not None or limits["y_max"] is not None:
-            ax.set_ylim(
-                bottom=limits["y_min"] if limits["y_min"] is not None else None,
-                top=limits["y_max"] if limits["y_max"] is not None else None,
-            )
-
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-
-        lines = [
-            "Compare order cut completed",
-            f"Datasets compared: {len(outs)}",
-            f"X axis: {x_label}",
-            "",
-        ]
-
-        for out in outs:
-            ch = out["channel_info"]
-            lines.extend([
-                f"Dataset: {out.get('dataset_name')}",
-                f"Signal key: {ch['signal_key']}",
-                f"Name: {ch['name']}",
-                f"Type: {ch['channel_type']}",
-                f"Group: {ch['group']}",
-                f"Axis: {ch['axis']}",
-                "",
-            ])
-
-        self.results_info.setPlainText("\n".join(lines))
-        self.statusBar().showMessage("Compare order cut completed")
+        info = plot_compare_order_cut_results(
+            figure=self.results_figure,
+            outs=outs,
+            x_axis_mode=y_axis_mode,
+            limits=limits,
+        )
+        self._display_plot_result(info)
 
         self.state.last_results = {
             "type": "compare_order_cut",
             "data": outs,
             "x_axis_mode": y_axis_mode,
         }
-
 
     def _run_compare_order_cut(self) -> None:
         try:
@@ -2302,7 +2052,7 @@ class MainWindow(QMainWindow):
             self.results_figure.savefig(
                 path,
                 dpi=300,
-                bbox_inches="tight",
+                bbox_inches=self.results_figure.bbox_inches.frozen(),
             )
 
             self.results_figure.set_size_inches(old_size, forward=False)
@@ -2360,150 +2110,24 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Compare STFT", "No results to plot")
             return
 
-        self.results_figure.clear()
+        overlay_text = getattr(
+            self,
+            "_active_stft_overlay_orders_text",
+            None,
+        ) or self.results_stft_overlay_orders.text()
 
-        n = len(outs)
-
-        if n == 1:
-            ncols = 1
-        elif n <= 4:
-            ncols = 2
-        else:
-            ncols = 3
-
-        nrows = int(np.ceil(n / ncols))
-
-        first_ch = outs[0]["channel_info"]
-        compare_title = f"{first_ch.get('group') or 'group'} {first_ch.get('axis') or ''}".strip()
-
-        color_mode = limits.get("color_mode", "full")
-
-        if color_mode == "manual":
-            global_vmin = limits["amp_min"]
-            global_vmax = limits["amp_max"]
-        elif color_mode == "p99":
-            all_values = np.concatenate([out["S"].ravel() for out in outs])
-            global_vmin = np.nanpercentile(all_values, 1)
-            global_vmax = np.nanpercentile(all_values, 99)
-        else:
-            all_values = np.concatenate([out["S"].ravel() for out in outs])
-            global_vmin = np.nanmin(all_values)
-            global_vmax = np.nanmax(all_values)
-
-        for i, out in enumerate(outs):
-            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
-
-            f = out["f"]
-            y_axis = out["y_axis"]
-            S = out["S"]
-            dataset_name = out.get("dataset_name", "dataset")
-            
-            mesh = ax.pcolormesh(
-                f,
-                y_axis,
-                S,
-                shading="auto",
-                cmap="jet",
-                vmin=global_vmin,
-                vmax=global_vmax,
-            )
-
-            ax.set_title(dataset_name)
-            ax.set_xlabel("Frequency [Hz]")
-            ax.set_ylabel(out.get("y_axis_label", "Y"))
-
-            if limits["freq_min"] is not None or limits["freq_max"] is not None:
-                ax.set_xlim(
-                    left=limits["freq_min"] if limits["freq_min"] is not None else np.nanmin(f),
-                    right=limits["freq_max"] if limits["freq_max"] is not None else np.nanmax(f),
-                )
-
-            if limits["rpm_min"] is not None or limits["rpm_max"] is not None:
-                ax.set_ylim(
-                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(y_axis),
-                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(y_axis),
-                )
-            # ==========================================
-            # OVERLAY ORDERS
-            # ==========================================
-            overlay_orders = []
-
-            try:
-                overlay_text = getattr(
-                    self,
-                    "_active_stft_overlay_orders_text",
-                    None,
-                ) or self.results_stft_overlay_orders.text()
-
-                overlay_orders = parse_orders(overlay_text)
-            except Exception:
-                overlay_orders = []
-
-            if overlay_orders:
-                # grayscale colors for orders
-                n_orders = max(len(overlay_orders), 1)
-
-                gray_levels = np.linspace(0.1, 0.8, n_orders)
-
-                order_colors = [
-                    (g, g, g) for g in gray_levels
-                ]
-
-                if out.get("y_axis_mode") == "rpm":
-                    rpm_for_overlay = y_axis
-
-                    for i_order, order in enumerate(overlay_orders):
-                        freq_line = order * rpm_for_overlay / 60.0
-
-                        ax.plot(
-                            freq_line,
-                            rpm_for_overlay,
-                            linestyle="--",
-                            linewidth=1.3,
-                            color=order_colors[i_order % len(order_colors)],
-                            label=f"{order:g}X",
-                        )
-
-                elif out.get("y_axis_mode") == "time":
-                    rpm_for_overlay = out.get("rpm_stft")
-                    t_for_overlay = out.get("t_stft")
-
-                    if rpm_for_overlay is not None and t_for_overlay is not None:
-                        for i_order, order in enumerate(overlay_orders):
-                            freq_line = order * rpm_for_overlay / 60.0
-
-                            ax.plot(
-                                freq_line,
-                                t_for_overlay,
-                                linestyle="--",
-                                linewidth=1.3,
-                                color=order_colors[i_order % len(order_colors)],
-                                label=f"{order:g}X",
-                            )
-
-                ax.legend(fontsize=8)
-            cbar = self.results_figure.colorbar(mesh, ax=ax)
-            cbar.set_label(out.get("amplitude_label", "Amplitude"))
-
-        self.results_figure.suptitle(f"Compare STFT - {compare_title}")
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-
-        self.results_info.setPlainText(
-            "\n".join([
-                "Compare STFT completed",
-                f"Datasets compared: {len(outs)}",
-                f"Channel: {compare_title}",
-            ])
+        info = plot_compare_stft_results(
+            figure=self.results_figure,
+            outs=outs,
+            limits=limits,
+            overlay_text=overlay_text,
         )
-        self.statusBar().showMessage("Compare STFT completed")
+        self._display_plot_result(info)
 
         self.state.last_results = {
             "type": "compare_stft",
             "data": outs,
         }
-
-
 
     def _run_rms_band_preview(self) -> None:
         dataset_id = self.results_dataset_combo.currentData()
@@ -2568,86 +2192,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "RMS Band", "No results to plot")
             return
 
-        self.results_figure.clear()
-
-        n = len(outs)
-
-        if n == 1:
-            ncols = 1
-        elif n <= 4:
-            ncols = 2
-        else:
-            ncols = 3
-
-        nrows = int(np.ceil(n / ncols))
-
-        x_label = "RPM" if y_axis_mode == "rpm" else "Time [s]"
-        amplitude_label = "Amplitude"
-
-        for i, out in enumerate(outs):
-            ch = out["channel_info"]
-            ax = self.results_figure.add_subplot(nrows, ncols, i + 1)
-
-            for band in out["bands"]:
-                x = band["x_rpm"] if y_axis_mode == "rpm" else band["x_time"]
-                y = band["y"]
-                amplitude_label = band["amplitude_label"]
-
-                ax.plot(
-                    x,
-                    y,
-                    label=f"{band['fmin']:g}-{band['fmax']:g} Hz",
-                )
-
-            ax.set_title(f"{ch['signal_key']} | {ch['name']}")
-            ax.set_xlabel(x_label)
-            ax.set_ylabel(amplitude_label)
-            ax.grid(True)
-            ax.legend(fontsize=8)
-
-            if limits["x_min"] is not None or limits["x_max"] is not None:
-                ax.set_xlim(
-                    left=limits["x_min"] if limits["x_min"] is not None else None,
-                    right=limits["x_max"] if limits["x_max"] is not None else None,
-                )
-
-            if limits["y_min"] is not None or limits["y_max"] is not None:
-                ax.set_ylim(
-                    bottom=limits["y_min"] if limits["y_min"] is not None else None,
-                    top=limits["y_max"] if limits["y_max"] is not None else None,
-                )
-
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-
-        lines = [
-            "RMS band completed",
-            f"Channels plotted: {len(outs)}",
-            f"X axis: {x_label}",
-            "",
-        ]
-
-        for out in outs:
-            ch = out["channel_info"]
-            lines.extend([
-                f"Signal key: {ch['signal_key']}",
-                f"Name: {ch['name']}",
-                f"Type: {ch['channel_type']}",
-                f"Unit: {ch['unit']}",
-                f"Group: {ch['group']}",
-                f"Axis: {ch['axis']}",
-                "Bands:",
-            ])
-
-            for band in out["bands"]:
-                lines.append(
-                    f"- {band['fmin']:g}-{band['fmax']:g} Hz | points={len(band['y'])} | scaling={band['scaling']}"
-                )
-
-            lines.append("")
-
-        self.results_info.setPlainText("\n".join(lines))
-        self.statusBar().showMessage("RMS band completed")
+        info = plot_rms_band_results(
+            figure=self.results_figure,
+            outs=outs,
+            x_axis_mode=y_axis_mode,
+            limits=limits,
+        )
+        self._display_plot_result(info)
 
         self.state.last_results = {
             "type": "rms_band",
@@ -2699,79 +2250,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Compare RMS Band", "No results to plot")
             return
 
-        self.results_figure.clear()
-        ax = self.results_figure.add_subplot(111)
-
-        x_label = "RPM" if y_axis_mode == "rpm" else "Time [s]"
-        amplitude_label = "Amplitude"
-
-        first_ch = outs[0]["channel_info"]
-        compare_title = f"{first_ch.get('group') or 'group'} {first_ch.get('axis') or ''}".strip()
-
-        for out in outs:
-            dataset_name = out.get("dataset_name", "dataset")
-
-            for band in out["bands"]:
-                x = band["x_rpm"] if y_axis_mode == "rpm" else band["x_time"]
-                y = band["y"]
-                amplitude_label = band["amplitude_label"]
-
-                ax.plot(
-                    x,
-                    y,
-                    label=f"{dataset_name} | {band['fmin']:g}-{band['fmax']:g} Hz",
-                )
-
-        ax.set_title(f"Compare RMS Band - {compare_title}")
-        ax.set_xlabel(x_label)
-        ax.set_ylabel(amplitude_label)
-        ax.grid(True)
-        ax.legend(fontsize=8)
-
-        if limits["x_min"] is not None or limits["x_max"] is not None:
-            ax.set_xlim(
-                left=limits["x_min"] if limits["x_min"] is not None else None,
-                right=limits["x_max"] if limits["x_max"] is not None else None,
-            )
-
-        if limits["y_min"] is not None or limits["y_max"] is not None:
-            ax.set_ylim(
-                bottom=limits["y_min"] if limits["y_min"] is not None else None,
-                top=limits["y_max"] if limits["y_max"] is not None else None,
-            )
-
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-
-        lines = [
-            "Compare RMS band completed",
-            f"Datasets compared: {len(outs)}",
-            f"Channel: {compare_title}",
-            f"X axis: {x_label}",
-            "",
-        ]
-
-        for out in outs:
-            ch = out["channel_info"]
-            lines.extend([
-                f"Dataset: {out.get('dataset_name')}",
-                f"Signal key: {ch['signal_key']}",
-                f"Name: {ch['name']}",
-                f"Type: {ch['channel_type']}",
-                f"Group: {ch['group']}",
-                f"Axis: {ch['axis']}",
-                "Bands:",
-            ])
-
-            for band in out["bands"]:
-                lines.append(
-                    f"- {band['fmin']:g}-{band['fmax']:g} Hz | points={len(band['y'])} | scaling={band['scaling']}"
-                )
-
-            lines.append("")
-
-        self.results_info.setPlainText("\n".join(lines))
-        self.statusBar().showMessage("Compare RMS band completed")
+        info = plot_compare_rms_band_results(
+            figure=self.results_figure,
+            outs=outs,
+            x_axis_mode=y_axis_mode,
+            limits=limits,
+        )
+        self._display_plot_result(info)
 
         self.state.last_results = {
             "type": "compare_rms_band",
@@ -2779,9 +2264,42 @@ class MainWindow(QMainWindow):
             "x_axis_mode": y_axis_mode,
         }
 
+    def _additional_results_fields(self) -> dict:
+        return {
+            "compare": {
+                "analysis": self.compare_analysis_type_combo,
+                "match_mode": self.compare_match_mode_combo,
+                "overlay_orders": self.compare_stft_overlay_orders,
+                "orders": self.compare_orders,
+                "bandwidth": self.compare_order_bandwidth,
+                "bands": self.compare_rms_bands,
+            },
+            "matrix": {
+                "channel_type": self.matrix_channel_type,
+                "overlay_orders": self.matrix_overlay_orders,
+                "color_mode": self.matrix_color_mode,
+                "y_min": self.matrix_rpm_min,
+                "y_max": self.matrix_rpm_max,
+                "freq_min": self.matrix_freq_min,
+                "freq_max": self.matrix_freq_max,
+                "amp_min": self.matrix_amp_min,
+                "amp_max": self.matrix_amp_max,
+            },
+            "export": {
+                "preset": self.results_fig_preset_combo,
+                "width": self.results_fig_width,
+                "height": self.results_fig_height,
+            },
+        }
 
     def _collect_results_config_from_ui(self) -> dict:
+        additional = {
+            section: {key: widget.text() if isinstance(widget, QLineEdit) else widget.currentText()
+                      for key, widget in fields.items()}
+            for section, fields in self._additional_results_fields().items()
+        }
         return {
+            **additional,
             "dataset_id": self.results_dataset_combo.currentData(),
             "channel_type": self.results_channel_type_combo.currentText(),
             "channel_index": self.results_channel_combo.currentData(),
@@ -2816,6 +2334,19 @@ class MainWindow(QMainWindow):
 
     def _apply_results_config_to_ui(self) -> None:
         cfg = getattr(self.state, "results_config", {}) or {}
+
+        for section, fields in self._additional_results_fields().items():
+            values = cfg.get(section, {})
+            for key, widget in fields.items():
+                if key not in values:
+                    continue
+                value = values[key]
+                if isinstance(widget, QLineEdit):
+                    widget.setText(value)
+                else:
+                    index = widget.findText(value)
+                    if index >= 0:
+                        widget.setCurrentIndex(index)
 
         dataset_id = cfg.get("dataset_id")
         if dataset_id is not None:
@@ -3140,7 +2671,6 @@ class MainWindow(QMainWindow):
         else:
             self.results_processing_tabs.setMaximumHeight(170)
 
-
     def _on_figure_preset_changed(self, index: int) -> None:
         preset = self.results_fig_preset_combo.currentData()
 
@@ -3162,15 +2692,9 @@ class MainWindow(QMainWindow):
     def _populate_compare_matrix_table(self) -> None:
         self.compare_matrix_table.setRowCount(0)
 
-        try:
-            datasets = self._get_compare_datasets_from_ui()
-        except Exception as exc:
-            QMessageBox.warning(self, "STFT matrix", str(exc))
-            return
+        channel_type = self.matrix_channel_type.currentText()
 
-        channel_type = self.results_channel_type_combo.currentText()
-
-        for row, ds in enumerate(datasets):
+        for ds in self.state.datasets:
             cfg = self.state.analysis_config.get(ds["id"])
             if cfg is None:
                 continue
@@ -3184,6 +2708,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 channels = []
 
+            row = self.compare_matrix_table.rowCount()
             self.compare_matrix_table.insertRow(row)
 
             dataset_item = QTableWidgetItem(ds["name"])
@@ -3254,7 +2779,7 @@ class MainWindow(QMainWindow):
         try:
             pairs = self._get_matrix_compare_pairs()
 
-            channel_type = self.results_channel_type_combo.currentText()
+            channel_type = self.matrix_channel_type.currentText()
             y_axis_mode = self.results_y_axis_combo.currentData()
             limits = self._read_matrix_limits()
 
@@ -3276,6 +2801,7 @@ class MainWindow(QMainWindow):
                 )
 
                 out["dataset_name"] = ds["name"]
+                out["dataset_id"] = ds["id"]
                 out["matrix_row"] = pair["row"]
                 outs.append(out)
 
@@ -3283,192 +2809,27 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "STFT matrix", "No STFT results generated.")
                 return
 
+            self._plot_stft_matrix_results(outs, limits)
+
         except Exception as exc:
             QMessageBox.critical(self, "STFT matrix error", str(exc))
             return
 
-        self._plot_stft_matrix_results(outs, limits)
 
     def _plot_stft_matrix_results(self, outs: list[dict], limits: dict) -> None:
         if not outs:
             QMessageBox.warning(self, "STFT matrix", "No results to plot")
             return
 
-        self.results_figure.clear()
-
-        dataset_names = []
-        channel_labels = []
-
-        for out in outs:
-            ds_name = out.get("dataset_name", "dataset")
-            ch = out["channel_info"]
-            ch_label = f"{ch.get('group') or ch['signal_key']} {ch.get('axis') or ''}".strip()
-
-            if ds_name not in dataset_names:
-                dataset_names.append(ds_name)
-
-            if ch_label not in channel_labels:
-                channel_labels.append(ch_label)
-
-        nrows = len(dataset_names)
-        ncols = len(channel_labels)
-
-        color_mode = limits.get("color_mode", "full")
-
-        if color_mode == "manual":
-            global_vmin = limits["amp_min"]
-            global_vmax = limits["amp_max"]
-        elif color_mode == "p99":
-            all_values = np.concatenate([out["S"].ravel() for out in outs])
-            global_vmin = np.nanpercentile(all_values, 1)
-            global_vmax = np.nanpercentile(all_values, 99)
-        else:
-            all_values = np.concatenate([out["S"].ravel() for out in outs])
-            global_vmin = np.nanmin(all_values)
-            global_vmax = np.nanmax(all_values)
-
-        try:
-            overlay_text = getattr(
-                self,
-                "_active_stft_overlay_orders_text",
-                None,
-            ) or self.compare_stft_overlay_orders.text()
-            overlay_orders = parse_orders(overlay_text)
-        except Exception:
-            overlay_orders = []
-
-        n_orders = max(len(overlay_orders), 1)
-        gray_levels = np.linspace(0.1, 0.8, n_orders)
-        order_colors = [(g, g, g) for g in gray_levels]
-
-        for out in outs:
-            ds_name = out.get("dataset_name", "dataset")
-            ch = out["channel_info"]
-            ch_label = f"{ch.get('group') or ch['signal_key']} {ch.get('axis') or ''}".strip()
-
-            row = dataset_names.index(ds_name)
-            col = channel_labels.index(ch_label)
-
-            ax = self.results_figure.add_subplot(nrows, ncols, row * ncols + col + 1)
-
-            f = out["f"]
-            y_axis = out["y_axis"]
-            S = out["S"]
-
-            mesh = ax.pcolormesh(
-                f,
-                y_axis,
-                S,
-                shading="auto",
-                cmap="jet",
-                vmin=global_vmin,
-                vmax=global_vmax,
-            )
-
-            if row == 0:
-                ax.set_title(ch_label)
-
-            if col == 0:
-                ax.set_ylabel(f"{ds_name}\n{out.get('y_axis_label', 'Y')}")
-            else:
-                ax.set_ylabel("")
-
-            if row == nrows - 1:
-                ax.set_xlabel("Frequency [Hz]")
-            else:
-                ax.set_xlabel("")
-
-            if limits["freq_min"] is not None or limits["freq_max"] is not None:
-                ax.set_xlim(
-                    left=limits["freq_min"] if limits["freq_min"] is not None else np.nanmin(f),
-                    right=limits["freq_max"] if limits["freq_max"] is not None else np.nanmax(f),
-                )
-
-            if limits["rpm_min"] is not None or limits["rpm_max"] is not None:
-                ax.set_ylim(
-                    bottom=limits["rpm_min"] if limits["rpm_min"] is not None else np.nanmin(y_axis),
-                    top=limits["rpm_max"] if limits["rpm_max"] is not None else np.nanmax(y_axis),
-                )
-
-            if overlay_orders:
-                if out.get("y_axis_mode") == "rpm":
-                    rpm_for_overlay = y_axis
-
-                    for i_order, order in enumerate(overlay_orders):
-                        freq_line = order * rpm_for_overlay / 60.0
-                        ax.plot(
-                            freq_line,
-                            rpm_for_overlay,
-                            linestyle="--",
-                            linewidth=1.1,
-                            color=order_colors[i_order % len(order_colors)],
-                            label=f"{order:g}X",
-                        )
-
-                elif out.get("y_axis_mode") == "time":
-                    rpm_for_overlay = out.get("rpm_stft")
-                    t_for_overlay = out.get("t_stft")
-
-                    if rpm_for_overlay is not None and t_for_overlay is not None:
-                        for i_order, order in enumerate(overlay_orders):
-                            freq_line = order * rpm_for_overlay / 60.0
-                            ax.plot(
-                                freq_line,
-                                t_for_overlay,
-                                linestyle="--",
-                                linewidth=1.1,
-                                color=order_colors[i_order % len(order_colors)],
-                                label=f"{order:g}X",
-                            )
-
-        cbar = self.results_figure.colorbar(
-            mesh,
-            ax=self.results_figure.axes,
-            shrink=0.85,
+        info = plot_stft_matrix_results(
+            figure=self.results_figure,
+            outs=outs,
+            limits=limits,
+            overlay_text=self.matrix_overlay_orders.text(),
         )
-        cbar.set_label(outs[0].get("amplitude_label", "Amplitude"))
-
-        self.results_figure.suptitle("STFT matrix compare")
-        self.results_figure.tight_layout()
-        self.results_canvas.draw()
-
-        self.results_info.setPlainText(
-            "\n".join([
-                "STFT matrix compare completed",
-                f"Datasets: {len(dataset_names)}",
-                f"Channels: {len(channel_labels)}",
-                f"Plots: {len(outs)}",
-            ])
-        )
-
-        self.statusBar().showMessage("STFT matrix compare completed")
+        self._display_plot_result(info)
 
         self.state.last_results = {
             "type": "stft_matrix_compare",
             "data": outs,
         }
-
-
-        def _read_matrix_limits(self):
-
-            def read_float(widget):
-                txt = widget.text().strip()
-
-                if txt == "":
-                    return None
-
-                return float(txt)
-
-            return {
-
-                "rpm_min": read_float(self.matrix_rpm_min),
-                "rpm_max": read_float(self.matrix_rpm_max),
-
-                "freq_min": read_float(self.matrix_freq_min),
-                "freq_max": read_float(self.matrix_freq_max),
-
-                "amp_min": read_float(self.matrix_amp_min),
-                "amp_max": read_float(self.matrix_amp_max),
-
-                "color_mode": self.matrix_color_mode.currentData(),
-            }
