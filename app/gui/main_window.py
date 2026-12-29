@@ -10,7 +10,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 
-from app.plotting.matrix_plot import plot_stft_matrix_results
+from app.plotting.matrix_plot import plot_curve_matrix_results, plot_stft_matrix_results
 from app.plotting.results_plots import (
     plot_stft_results,
     plot_compare_stft_results,
@@ -582,13 +582,13 @@ class MainWindow(QMainWindow):
         matrix_top_bar = QHBoxLayout()
 
         self.matrix_analysis_type_combo = QComboBox()
-        self.matrix_analysis_type_combo.addItems(["STFT"])
+        self.matrix_analysis_type_combo.addItems(["STFT", "Order Cut", "RMS Band"])
 
-        self.btn_prepare_matrix_compare = QPushButton("Prepare STFT matrix")
-        self.btn_prepare_matrix_compare.clicked.connect(self._populate_compare_matrix_table)
+        self.btn_prepare_matrix_compare = QPushButton("Prepare matrix")
+        self.btn_prepare_matrix_compare.clicked.connect(lambda: self._populate_compare_matrix_table())
 
-        self.btn_run_matrix_compare_stft = QPushButton("Run STFT matrix")
-        self.btn_run_matrix_compare_stft.clicked.connect(self._run_matrix_compare_stft)
+        self.btn_run_matrix_compare = QPushButton("Run matrix")
+        self.btn_run_matrix_compare.clicked.connect(self._run_matrix_compare)
 
         self.matrix_channel_type = QComboBox()
         self.matrix_channel_type.addItems(["acc", "mic"])
@@ -598,10 +598,8 @@ class MainWindow(QMainWindow):
         matrix_top_bar.addWidget(self.matrix_analysis_type_combo)
         matrix_top_bar.addWidget(QLabel("Channel type:"))
         matrix_top_bar.addWidget(self.matrix_channel_type)
-        matrix_top_bar.addWidget(QLabel("Overlay orders:"))
-        matrix_top_bar.addWidget(self.matrix_overlay_orders)
         matrix_top_bar.addWidget(self.btn_prepare_matrix_compare)
-        matrix_top_bar.addWidget(self.btn_run_matrix_compare_stft)
+        matrix_top_bar.addWidget(self.btn_run_matrix_compare)
         matrix_top_bar.addStretch()
 
         matrix_help_label = QLabel(
@@ -620,7 +618,11 @@ class MainWindow(QMainWindow):
         matrix_layout.addLayout(matrix_top_bar)
         matrix_layout.addWidget(matrix_help_label)
 
-        matrix_limits_bar = QHBoxLayout()
+        self.matrix_stft_fields = QWidget()
+        matrix_limits_bar = QHBoxLayout(self.matrix_stft_fields)
+        matrix_limits_bar.setContentsMargins(0, 0, 0, 0)
+        matrix_limits_bar.addWidget(QLabel("Overlay orders:"))
+        matrix_limits_bar.addWidget(self.matrix_overlay_orders)
 
         self.matrix_rpm_min = QLineEdit()
         self.matrix_rpm_max = QLineEdit()
@@ -657,7 +659,45 @@ class MainWindow(QMainWindow):
         matrix_limits_bar.addWidget(QLabel("Color"))
         matrix_limits_bar.addWidget(self.matrix_color_mode)
 
-        matrix_layout.addLayout(matrix_limits_bar)
+        matrix_layout.addWidget(self.matrix_stft_fields)
+
+        self.matrix_curve_fields = QWidget()
+        curve_bar = QHBoxLayout(self.matrix_curve_fields)
+        curve_bar.setContentsMargins(0, 0, 0, 0)
+        self.matrix_order_fields = QWidget()
+        order_bar = QHBoxLayout(self.matrix_order_fields)
+        order_bar.setContentsMargins(0, 0, 0, 0)
+        self.matrix_rms_fields = QWidget()
+        rms_bar = QHBoxLayout(self.matrix_rms_fields)
+        rms_bar.setContentsMargins(0, 0, 0, 0)
+
+        self.matrix_orders = QLineEdit("1, 2, 3")
+        self.matrix_order_bandwidth = QLineEdit("0.25")
+        self.matrix_rms_bands = QLineEdit("0-1000, 0-2500, 0-6400")
+        for label, field in (("Orders", self.matrix_orders), ("Bandwidth", self.matrix_order_bandwidth)):
+            order_bar.addWidget(QLabel(label))
+            order_bar.addWidget(field)
+        rms_bar.addWidget(QLabel("Bands [Hz]"))
+        rms_bar.addWidget(self.matrix_rms_bands)
+        curve_bar.addWidget(self.matrix_order_fields)
+        curve_bar.addWidget(self.matrix_rms_fields)
+
+        self.matrix_curve_axis = QComboBox()
+        self.matrix_curve_axis.addItem("RPM", "rpm")
+        self.matrix_curve_axis.addItem("Time [s]", "time")
+        self.matrix_curve_axis.addItem("Frequency [Hz]", "frequency")
+        curve_bar.addWidget(QLabel("X axis"))
+        curve_bar.addWidget(self.matrix_curve_axis)
+        self.matrix_curve_limits = {
+            key: QLineEdit() for key in ("x_min", "x_max", "y_min", "y_max")
+        }
+        for key, field in self.matrix_curve_limits.items():
+            curve_bar.addWidget(QLabel(key.replace("_", " ").capitalize()))
+            curve_bar.addWidget(field)
+        matrix_layout.addWidget(self.matrix_curve_fields)
+
+        self.matrix_analysis_type_combo.currentTextChanged.connect(self._update_matrix_fields)
+        self._update_matrix_fields(self.matrix_analysis_type_combo.currentText())
 
         matrix_layout.addWidget(self.compare_matrix_table)
 
@@ -887,6 +927,7 @@ class MainWindow(QMainWindow):
 
         try:
             self.state = load_project(path)
+            self.compare_matrix_table.setRowCount(0)
             self._refresh_all()
             self._apply_results_config_to_ui()
             QMessageBox.information(self, "Project loaded", f"Project loaded from:\n{path}")
@@ -907,7 +948,8 @@ class MainWindow(QMainWindow):
         self._refresh_analysis_tab()
         self._refresh_results_tab()
         self._refresh_compare_tab()
-        self.compare_matrix_table.setRowCount(0)
+        if self.compare_matrix_table.rowCount():
+            self._populate_compare_matrix_table()
 
     def _refresh_results_tab(self) -> None:
         self.results_dataset_combo.blockSignals(True)
@@ -2275,6 +2317,12 @@ class MainWindow(QMainWindow):
                 "bands": self.compare_rms_bands,
             },
             "matrix": {
+                "analysis": self.matrix_analysis_type_combo,
+                "curve_axis": self.matrix_curve_axis,
+                "orders": self.matrix_orders,
+                "bandwidth": self.matrix_order_bandwidth,
+                "bands": self.matrix_rms_bands,
+                **{f"curve_{key}": field for key, field in self.matrix_curve_limits.items()},
                 "channel_type": self.matrix_channel_type,
                 "overlay_orders": self.matrix_overlay_orders,
                 "color_mode": self.matrix_color_mode,
@@ -2298,6 +2346,7 @@ class MainWindow(QMainWindow):
                       for key, widget in fields.items()}
             for section, fields in self._additional_results_fields().items()
         }
+        additional["matrix"]["selection"] = self._matrix_selection()
         return {
             **additional,
             "dataset_id": self.results_dataset_combo.currentData(),
@@ -2347,6 +2396,11 @@ class MainWindow(QMainWindow):
                     index = widget.findText(value)
                     if index >= 0:
                         widget.setCurrentIndex(index)
+
+        self._update_matrix_fields(self.matrix_analysis_type_combo.currentText())
+        matrix_selection = cfg.get("matrix", {}).get("selection", {})
+        if matrix_selection:
+            self._populate_compare_matrix_table(matrix_selection)
 
         dataset_id = cfg.get("dataset_id")
         if dataset_id is not None:
@@ -2689,147 +2743,118 @@ class MainWindow(QMainWindow):
 
 
 
-    def _populate_compare_matrix_table(self) -> None:
-        self.compare_matrix_table.setRowCount(0)
+    def _update_matrix_fields(self, analysis: str) -> None:
+        self.matrix_stft_fields.setVisible(analysis == "STFT")
+        self.matrix_curve_fields.setVisible(analysis != "STFT")
+        self.matrix_order_fields.setVisible(analysis == "Order Cut")
+        self.matrix_rms_fields.setVisible(analysis == "RMS Band")
+        frequency_index = self.matrix_curve_axis.findData("frequency")
+        self.matrix_curve_axis.model().item(frequency_index).setEnabled(analysis != "RMS Band")
+        if analysis == "RMS Band" and self.matrix_curve_axis.currentIndex() == frequency_index:
+            self.matrix_curve_axis.setCurrentIndex(0)
 
+    def _matrix_rows(self):
+        table = self.compare_matrix_table
+        for row in range(table.rowCount()):
+            yield table.item(row, 2).text(), table.cellWidget(row, 1)
+
+    def _matrix_selection(self) -> dict[str, list[str]]:
+        return {
+            dataset_id: [item.data(Qt.UserRole + 1) for item in channel_list.selectedItems()]
+            for dataset_id, channel_list in self._matrix_rows()
+            if channel_list.selectedItems()
+        }
+
+    def _populate_compare_matrix_table(self, selection: dict[str, list[str]] | None = None) -> None:
+        if selection is None:
+            selection = self._matrix_selection()
+        table = self.compare_matrix_table
+        table.setRowCount(0)
         channel_type = self.matrix_channel_type.currentText()
 
         for ds in self.state.datasets:
-            cfg = self.state.analysis_config.get(ds["id"])
-            if cfg is None:
+            dataset_id = ds["id"]
+            if dataset_id not in self.state.analysis_config:
                 continue
+            channels = collect_mapped_channels(ds)[channel_type]
 
-            try:
-                channels = get_available_stft_channels(
-                    dataset=ds,
-                    dataset_cfg=cfg,
-                    channel_type=channel_type,
-                )
-            except Exception:
-                channels = []
-
-            row = self.compare_matrix_table.rowCount()
-            self.compare_matrix_table.insertRow(row)
-
-            dataset_item = QTableWidgetItem(ds["name"])
-            dataset_item.setFlags(dataset_item.flags() & ~Qt.ItemIsEditable)
-            self.compare_matrix_table.setItem(row, 0, dataset_item)
+            row = table.rowCount()
+            table.insertRow(row)
+            for column, value in ((0, ds["name"]), (2, dataset_id)):
+                item = QTableWidgetItem(value)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                table.setItem(row, column, item)
 
             channel_list = QListWidget()
             channel_list.setSelectionMode(QAbstractItemView.MultiSelection)
-
+            table.setCellWidget(row, 1, channel_list)
+            selected_keys = set(selection.get(dataset_id, []))
             for idx, ch in enumerate(channels):
                 label = (
                     f"{idx} | {ch['signal_key']} | {ch['name']} | "
                     f"group={ch.get('group') or '-'} | axis={ch.get('axis') or '-'}"
                 )
                 item = QListWidgetItem(label)
-                item.setData(Qt.UserRole, idx)
+                item.setData(Qt.UserRole + 1, ch["signal_key"])
                 channel_list.addItem(item)
+                item.setSelected(ch["signal_key"] in selected_keys)
 
-            self.compare_matrix_table.setCellWidget(row, 1, channel_list)
+        table.resizeRowsToContents()
 
-            id_item = QTableWidgetItem(ds["id"])
-            id_item.setFlags(id_item.flags() & ~Qt.ItemIsEditable)
-            self.compare_matrix_table.setItem(row, 2, id_item)
-
-        self.compare_matrix_table.resizeRowsToContents()
-
-
-    def _get_matrix_compare_pairs(self) -> list[dict]:
-        pairs = []
-
-        for row in range(self.compare_matrix_table.rowCount()):
-            dataset_id_item = self.compare_matrix_table.item(row, 2)
-            channel_list = self.compare_matrix_table.cellWidget(row, 1)
-
-            if dataset_id_item is None or channel_list is None:
-                continue
-
-            dataset_id = dataset_id_item.text()
-
-            ds = None
-            for dataset in self.state.datasets:
-                if dataset["id"] == dataset_id:
-                    ds = dataset
-                    break
-
-            if ds is None:
-                continue
-
-            selected_channels = []
-            for item in channel_list.selectedItems():
-                selected_channels.append(int(item.data(Qt.UserRole)))
-
-            for ch_idx in selected_channels:
-                pairs.append(
-                    {
-                        "dataset": ds,
-                        "channel_index": ch_idx,
-                        "row": row,
-                    }
-                )
-
-        if not pairs:
-            raise ValueError("Select at least one channel in the STFT matrix table.")
-
-        return pairs
-    
-    def _run_matrix_compare_stft(self) -> None:
+    def _run_matrix_compare(self) -> None:
         try:
-            pairs = self._get_matrix_compare_pairs()
+            selection = self._matrix_selection()
+            if not selection:
+                raise ValueError("Select at least one channel in the matrix table.")
 
+            analysis = self.matrix_analysis_type_combo.currentText()
             channel_type = self.matrix_channel_type.currentText()
-            y_axis_mode = self.results_y_axis_combo.currentData()
-            limits = self._read_matrix_limits()
+            x_axis_mode = self.matrix_curve_axis.currentData()
+
+            if analysis == "STFT":
+                runner = run_stft_for_channel
+                parameters = {"y_axis_mode": self.results_y_axis_combo.currentData()}
+            elif analysis == "Order Cut":
+                runner = run_order_cuts_for_channel
+                parameters = {
+                    "orders": parse_orders(self.matrix_orders.text()),
+                    "bandwidth_order": float(self.matrix_order_bandwidth.text()),
+                }
+            else:
+                runner = run_rms_bands_for_channel
+                parameters = {"bands": parse_rms_bands(self.matrix_rms_bands.text())}
 
             outs = []
-
-            for pair in pairs:
-                ds = pair["dataset"]
-
-                cfg = self.state.analysis_config.get(ds["id"])
-                if cfg is None:
+            for ds in self.state.datasets:
+                dataset_id = ds["id"]
+                if dataset_id not in selection:
                     continue
-
-                out = run_stft_for_channel(
-                    dataset=ds,
-                    dataset_cfg=cfg,
-                    channel_type=channel_type,
-                    channel_index=pair["channel_index"],
-                    y_axis_mode=y_axis_mode,
-                )
-
-                out["dataset_name"] = ds["name"]
-                out["dataset_id"] = ds["id"]
-                out["matrix_row"] = pair["row"]
-                outs.append(out)
+                selected_keys = set(selection[dataset_id])
+                channels = collect_mapped_channels(ds)[channel_type]
+                cfg = self.state.analysis_config[dataset_id]
+                for channel_index, channel in enumerate(channels):
+                    if channel["signal_key"] not in selected_keys:
+                        continue
+                    out = runner(ds, cfg, channel_type, channel_index, **parameters)
+                    out.update(dataset_name=ds["name"], dataset_id=dataset_id)
+                    outs.append(out)
 
             if not outs:
-                QMessageBox.warning(self, "STFT matrix", "No STFT results generated.")
-                return
+                raise ValueError("No matrix results generated. Prepare the matrix and select channels again.")
 
-            self._plot_stft_matrix_results(outs, limits)
+            if analysis == "STFT":
+                info = plot_stft_matrix_results(
+                    self.results_figure, outs, self._read_matrix_limits(), self.matrix_overlay_orders.text(),
+                )
+            else:
+                limits = {
+                    key: self._parse_optional_float_from_text(field.text())
+                    for key, field in self.matrix_curve_limits.items()
+                }
+                info = plot_curve_matrix_results(self.results_figure, outs, analysis, x_axis_mode, limits)
+            self._display_plot_result(info)
+            result_type = analysis.lower().replace(" ", "_")
+            self.state.last_results = {"type": f"{result_type}_matrix_compare", "data": outs}
 
         except Exception as exc:
-            QMessageBox.critical(self, "STFT matrix error", str(exc))
-            return
-
-
-    def _plot_stft_matrix_results(self, outs: list[dict], limits: dict) -> None:
-        if not outs:
-            QMessageBox.warning(self, "STFT matrix", "No results to plot")
-            return
-
-        info = plot_stft_matrix_results(
-            figure=self.results_figure,
-            outs=outs,
-            limits=limits,
-            overlay_text=self.matrix_overlay_orders.text(),
-        )
-        self._display_plot_result(info)
-
-        self.state.last_results = {
-            "type": "stft_matrix_compare",
-            "data": outs,
-        }
+            QMessageBox.critical(self, "Matrix error", str(exc))
