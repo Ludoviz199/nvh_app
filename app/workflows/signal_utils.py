@@ -18,8 +18,11 @@ def resolve_signal_fs_and_time(signal, fs_override: float | None = None) -> tupl
     """
     if fs_override is not None:
         fs = float(fs_override)
-        time = infer_time_vector(len(signal.samples), fs)
-        return fs, time
+        if not np.isfinite(fs) or fs <= 0:
+            raise ValueError("Speed fs override must be finite and positive.")
+        source_time = getattr(signal, "time", None)
+        start = float(source_time[0]) if source_time is not None else 0.0
+        return fs, start + infer_time_vector(len(signal.samples), fs)
 
     sig_fs = getattr(signal, "fs", None)
     sig_time = getattr(signal, "time", None)

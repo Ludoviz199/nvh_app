@@ -6,8 +6,10 @@ import numpy as np
 def _moving_average(x: np.ndarray, window: int) -> np.ndarray:
     if window <= 1:
         return x.copy()
-    kernel = np.ones(window, dtype=float) / window
-    return np.convolve(x, kernel, mode="same")
+    # At the ends, average only measured intervals, without padding with zero RPM.
+    kernel = np.ones(min(window, len(x)), dtype=float)
+    count = np.convolve(np.ones_like(x), kernel, mode="same")
+    return np.convolve(x, kernel, mode="same") / count
 
 
 def speed_extraction_v1(
@@ -18,6 +20,7 @@ def speed_extraction_v1(
     edge: str = "rising",
     min_pulse_distance_s: float | None = None,
     smooth_window: int = 1,
+    time: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     TTL -> RPM con:
@@ -30,17 +33,19 @@ def speed_extraction_v1(
     -------
     rpm : np.ndarray
         RPM stimati ai tempi degli impulsi
-    t_mid : np.ndarray
-        Tempo associato agli RPM
+    t_rpm : np.ndarray
+        Tempo del fronte che conclude ciascun intervallo misurato
     """
     x = np.asarray(signal).squeeze()
 
     if x.ndim != 1:
         raise ValueError("Signal must be 1D")
-    if fs <= 0:
+    if not np.isfinite(fs) or fs <= 0:
         raise ValueError("fs must be > 0")
-    if pulses_per_rev <= 0:
+    if not np.isfinite(pulses_per_rev) or pulses_per_rev <= 0:
         raise ValueError("pulses_per_rev must be > 0")
+    if not np.isfinite(threshold) or not np.isfinite(x).all():
+        raise ValueError("TTL signal and threshold must be finite.")
     if edge not in {"rising", "falling"}:
         raise ValueError("edge must be 'rising' or 'falling'")
     if smooth_window < 1:
@@ -56,32 +61,31 @@ def speed_extraction_v1(
     if len(pulse_idx) < 2:
         raise ValueError("Not enough pulses detected")
 
-    if min_pulse_distance_s is not None and min_pulse_distance_s > 0:
-        min_samples = int(round(min_pulse_distance_s * fs))
-        filtered = [pulse_idx[0]]
-        for idx in pulse_idx[1:]:
-            if idx - filtered[-1] >= min_samples:
-                filtered.append(idx)
-        pulse_idx = np.asarray(filtered, dtype=int)
+    if time is None:
+        t_edges = pulse_idx / fs
+    else:
+        time = np.asarray(time, dtype=float)
+        if time.shape != x.shape:
+            raise ValueError("TTL time and signal must have the same shape.")
+        t_edges = time[pulse_idx]
 
-    if len(pulse_idx) < 2:
+    if min_pulse_distance_s is not None and min_pulse_distance_s > 0:
+        filtered = [t_edges[0]]
+        for timestamp in t_edges[1:]:
+            next_allowed = filtered[-1] + min_pulse_distance_s
+            if timestamp >= np.nextafter(next_allowed, -np.inf):
+                filtered.append(timestamp)
+        t_edges = np.asarray(filtered)
+
+    if len(t_edges) < 2:
         raise ValueError("Not enough valid pulses after debounce")
 
-    t_edges = pulse_idx / fs
     dt = np.diff(t_edges)
-
-    valid = dt > 0
-    if not np.any(valid):
+    if not np.isfinite(dt).all() or np.any(dt <= 0):
         raise ValueError("Invalid pulse timing")
-
-    dt = dt[valid]
-    t_mid = t_edges[1:][valid]
-
-    freq_hz = 1.0 / dt
-    rev_per_sec = freq_hz / pulses_per_rev
-    rpm = rev_per_sec * 60.0
+    rpm = 60.0 / (dt * pulses_per_rev)
 
     if smooth_window > 1:
         rpm = _moving_average(rpm, smooth_window)
 
-    return rpm, t_mid
+    return rpm, t_edges[1:]

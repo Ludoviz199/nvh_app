@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
+from app.core.models.signals import SignalData
 from app.workflows.analysis_prep import collect_mapped_channels
 from app.workflows.signal_utils import (
     crop_signal_to_time_window,
+    infer_time_vector,
     resample_if_needed,
     resolve_signal_fs_and_time,
 )
@@ -13,6 +17,27 @@ from app.workflows.timeline_utils import (
     build_uniform_timebase,
     interpolate_to_timebase,
 )
+
+
+def _can_readings(signal: SignalData) -> SignalData:
+    """Keep the original message times when a table has empty cells between CAN readings."""
+    present = ~np.isnan(signal.samples)
+    if present.all():
+        return signal
+    if np.count_nonzero(present) < 2:
+        raise ValueError("At least two CAN RPM readings are required.")
+
+    time = signal.time
+    if time is None and signal.fs is not None:
+        time = infer_time_vector(len(signal.samples), signal.fs)
+    # Infer the message rate from the retained times. An explicit override
+    # applies to the actual readings, not to the rows of the whole table.
+    return replace(
+        signal,
+        samples=signal.samples[present],
+        time=time[present] if time is not None else None,
+        fs=None,
+    )
 
 
 def _extract_speed_from_config(dataset: dict, dataset_cfg: dict) -> dict:
@@ -26,7 +51,6 @@ def _extract_speed_from_config(dataset: dict, dataset_cfg: dict) -> dict:
     ttl_threshold = speed_cfg.get("ttl_threshold")
     edge = speed_cfg.get("edge", "rising")
     min_pulse_distance_s = speed_cfg.get("min_pulse_distance_s")
-    smooth_window = int(speed_cfg.get("smooth_window", 1))
 
     if not signal_key:
         raise ValueError("No speed source signal configured.")
@@ -35,10 +59,20 @@ def _extract_speed_from_config(dataset: dict, dataset_cfg: dict) -> dict:
         raise ValueError(f"Speed source signal '{signal_key}' not found in dataset.")
 
     sig = raw.signals[signal_key]
+    if mode == "rpm_can":
+        sig = _can_readings(sig)
     fs_speed, t_speed = resolve_signal_fs_and_time(sig, fs_override=fs_override)
+    t_speed = np.asarray(t_speed, dtype=float)
     x_speed = np.asarray(sig.samples).squeeze()
 
-    if mode == "rpm_direct":
+    if len(t_speed) < 2 or not np.isfinite(fs_speed) or fs_speed <= 0:
+        raise ValueError("Speed signal needs at least two samples and a valid sampling rate.")
+    if not np.isfinite(t_speed).all() or np.any(t_speed[1:] <= t_speed[:-1]):
+        raise ValueError("Speed timestamps must be finite and strictly increasing.")
+
+    if mode in {"rpm_direct", "rpm_can"}:
+        if not np.isfinite(x_speed).all():
+            raise ValueError("RPM signal contains missing or invalid values.")
         rpm = x_speed
         t_rpm = t_speed
 
@@ -51,11 +85,12 @@ def _extract_speed_from_config(dataset: dict, dataset_cfg: dict) -> dict:
         rpm, t_rpm = speed_extraction_v1(
             signal=x_speed,
             fs=fs_speed,
+            time=t_speed,
             threshold=float(ttl_threshold),
             pulses_per_rev=float(pulses_per_rev),
             edge=edge,
             min_pulse_distance_s=min_pulse_distance_s,
-            smooth_window=smooth_window,
+            smooth_window=int(speed_cfg.get("smooth_window", 1)),
         )
     else:
         raise ValueError(f"Unsupported speed mode: {mode}")
@@ -64,8 +99,50 @@ def _extract_speed_from_config(dataset: dict, dataset_cfg: dict) -> dict:
         "signal_key": signal_key,
         "mode": mode,
         "fs_in": fs_speed,
+        "input_time": t_speed,
+        "input_samples": x_speed,
         "samples": rpm,
         "time": t_rpm,
+    }
+
+
+def build_speed_inputs(dataset: dict, dataset_cfg: dict) -> dict:
+    """Convert on the acquisition clock, then align RPM to the analysis clock."""
+    window = dataset_cfg.get("time_window", {})
+    start, end = window.get("start_s"), window.get("end_s")
+    if start is None or end is None:
+        raise ValueError("Uniform timeline requires an explicit time window.")
+    target_fs = float(dataset_cfg["processing"]["target_fs"])
+    source = _extract_speed_from_config(dataset, dataset_cfg)
+    t_source = source["input_time"]
+    # Check the sample instants, since the requested end is exclusive.
+    # CAN frames may arrive up to one message period after acquisition starts.
+    period = 1.0 / source["fs_in"]
+    earliest = t_source[0] - period if source["mode"] == "rpm_can" else t_source[0]
+    stop = t_source[-1] + period
+    t_uniform = build_uniform_timebase(start, end, target_fs)
+    if start < earliest - 1e-9 or t_uniform[-1] >= stop:
+        raise ValueError(
+            "Choose a time window within the speed signal range "
+            f"({t_source[0]:.6g} to {stop:.6g} s). Check Speed fs override."
+        )
+
+    # Keep both neighbours of the requested window. TTL estimates are spaced
+    # by the detected edges, not by the acquisition sampling period.
+    t_rpm = source["time"]
+    if len(t_rpm) < 2 or t_rpm[-1] < start or t_rpm[0] >= end:
+        raise ValueError("Insufficient RPM measurements for the selected time window.")
+    rpm = interpolate_to_timebase(t_rpm, source["samples"], t_uniform)
+    return {
+        "source": source,
+        "signal_key": source["signal_key"],
+        "mode": source["mode"],
+        "fs_original": source["fs_in"],
+        "fs": target_fs,
+        "time": t_uniform,
+        "samples": rpm,
+        "time_uniform": t_uniform,
+        "samples_uniform": rpm,
     }
 
 
@@ -98,32 +175,9 @@ def build_analysis_inputs(dataset: dict, dataset_cfg: dict) -> dict:
 
     t_start = time_cfg.get("start_s")
     t_end = time_cfg.get("end_s")
-    target_fs = float(proc_cfg["target_fs"])
-
-    speed_raw = _extract_speed_from_config(dataset, dataset_cfg)
-
-    speed_samples_crop, speed_time_crop = crop_signal_to_time_window(
-        speed_raw["samples"],
-        speed_raw["time"],
-        t_start,
-        t_end,
-    )
-
-    speed_samples_out, speed_time_out, speed_fs_out = resample_if_needed(
-        speed_samples_crop,
-        fs_in=speed_raw["fs_in"],
-        target_fs=target_fs,
-        time_in=speed_time_crop,
-    )
-
-    speed_out = {
-        "signal_key": speed_raw["signal_key"],
-        "mode": speed_raw["mode"],
-        "samples": speed_samples_out,
-        "time": speed_time_out,
-        "fs": speed_fs_out,
-        "fs_original": speed_raw["fs_in"],
-    }
+    speed = build_speed_inputs(dataset, dataset_cfg)
+    target_fs = speed["fs"]
+    t_uniform = speed["time_uniform"]
 
     acc_out = []
     for ch in mapped["acc"]:
@@ -164,21 +218,6 @@ def build_analysis_inputs(dataset: dict, dataset_cfg: dict) -> dict:
         prepared["axis"] = ch["axis"]
         other_out.append(prepared)
 
-    if t_start is None or t_end is None:
-        raise ValueError("Uniform timeline requires explicit time window")
-
-    t_uniform = build_uniform_timebase(
-        t_start=t_start,
-        t_end=t_end,
-        fs=target_fs,
-    )
-
-    speed_uniform = interpolate_to_timebase(
-        speed_out["time"],
-        speed_out["samples"],
-        t_uniform,
-    )
-
     acc_uniform = []
     for ch in acc_out:
         y = interpolate_to_timebase(
@@ -214,10 +253,7 @@ def build_analysis_inputs(dataset: dict, dataset_cfg: dict) -> dict:
             "end_s": t_end,
         },
         "processing": proc_cfg,
-        "speed": {
-            **speed_out,
-            "samples_uniform": speed_uniform,
-        },
+        "speed": speed,
         "acc": acc_uniform,
         "mic": mic_uniform,
         "other": other_out,

@@ -8,10 +8,14 @@ def build_uniform_timebase(
     t_end: float,
     fs: float,
 ) -> np.ndarray:
+    if not np.isfinite(fs) or fs <= 0:
+        raise ValueError("Target fs must be finite and positive.")
     if t_end <= t_start:
         raise ValueError("t_end must be > t_start")
 
     n = int(np.floor((t_end - t_start) * fs))
+    if n < 1:
+        raise ValueError("Time window is shorter than one sample at the target fs.")
     return t_start + np.arange(n) / fs
 
 

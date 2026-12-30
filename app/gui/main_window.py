@@ -11,6 +11,7 @@ from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 
 from app.plotting.matrix_plot import plot_curve_matrix_results, plot_stft_matrix_results
+from app.plotting.speed_plot import plot_speed_preview
 from app.plotting.results_plots import (
     plot_stft_results,
     plot_compare_stft_results,
@@ -54,6 +55,7 @@ from app.workflows.stft_runner import (
 from app.gui.state import AppState
 from app.workflows.import_workflow import build_registry, import_measurement
 from app.workflows.project_io import save_project, load_project
+from app.workflows.analysis_input_builder import build_speed_inputs
 from app.workflows.analysis_prep import collect_mapped_channels, validate_analysis_inputs
 from app.workflows.analysis_config_builder import (
     build_dataset_analysis_config,
@@ -85,6 +87,7 @@ AXIS_OPTIONS = ["", "x", "y", "z"]
 SPEED_MODE_OPTIONS = [
     ("RPM direct", "rpm_direct"),
     ("TTL pulse", "ttl_pulse"),
+    ("RPM (CAN)", "rpm_can"),
 ]
 TTL_EDGE_OPTIONS = ["rising", "falling"]
 
@@ -92,6 +95,8 @@ TTL_EDGE_OPTIONS = ["rising", "falling"]
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        # Release the Qt widgets and plot canvases before Python shuts down.
+        self.setAttribute(Qt.WA_DeleteOnClose)
 
         self.state = AppState()
         self.registry = build_registry()
@@ -257,6 +262,9 @@ class MainWindow(QMainWindow):
         self.analysis_t_start = QLineEdit()
         self.analysis_t_end = QLineEdit()
         self.analysis_target_fs = QLineEdit("25600")
+        self.analysis_target_fs.setToolTip(
+            "Common sampling rate for accelerometers, microphones and the final RPM trace."
+        )
         self.analysis_dt = QLineEdit("0.4")
         self.analysis_overlap = QLineEdit("0.5")
 
@@ -267,6 +275,11 @@ class MainWindow(QMainWindow):
         self.analysis_speed_mode.currentIndexChanged.connect(self._on_speed_mode_changed)
 
         self.analysis_speed_fs_override = QLineEdit()
+        self.analysis_speed_fs_override.setToolTip(
+            "Optional input rate for the selected speed channel. "
+            "Leave blank to use its original timestamps or sampling rate."
+        )
+        self.analysis_speed_signal.currentIndexChanged.connect(self.analysis_speed_fs_override.clear)
         self.analysis_pulses_per_rev = QLineEdit()
         self.analysis_ttl_threshold = QLineEdit("2.5")
         self.analysis_ttl_edge = QComboBox()
@@ -301,7 +314,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.analysis_status)
         layout.addWidget(QLabel("Analysis parameters"))
         layout.addWidget(form_widget)
-        layout.addWidget(self.btn_store_analysis_config)
         layout.addWidget(QLabel("Mapped channels used for analysis"))
         layout.addWidget(self.analysis_summary)
         layout.addWidget(self.btn_store_analysis_config)
@@ -1400,9 +1412,9 @@ class MainWindow(QMainWindow):
     # ANALYSIS CONFIG
     # =========================================================
 
-    def _parse_float_or_none(self, widget: QLineEdit):
+    def _parse_float_or_none(self, widget: QLineEdit) -> float | None:
         text = widget.text().strip()
-        if text == "":
+        if not widget.isEnabled() or not text:
             return None
         return float(text)
 
@@ -1417,6 +1429,8 @@ class MainWindow(QMainWindow):
 
             for ch in tacho_candidates:
                 label = f"{ch['signal_key']} | {ch['name']}"
+                if ch["fs"] is not None:
+                    label += f" | {ch['fs']:g} Hz"
                 self.analysis_speed_signal.addItem(label, ch["signal_key"])
 
         self.analysis_speed_signal.blockSignals(False)
@@ -1424,12 +1438,62 @@ class MainWindow(QMainWindow):
     def _update_speed_mode_fields(self) -> None:
         mode = self.analysis_speed_mode.currentData()
         is_ttl = mode == "ttl_pulse"
+        self.analysis_speed_fs_override.setPlaceholderText(
+            "Use CAN timestamps or fs from file (override e.g. 500 or 1000)"
+            if mode == "rpm_can" else "Use timestamps or fs from file"
+        )
 
         self.analysis_pulses_per_rev.setEnabled(is_ttl)
         self.analysis_ttl_threshold.setEnabled(is_ttl)
         self.analysis_ttl_edge.setEnabled(is_ttl)
         self.analysis_ttl_min_pulse_distance.setEnabled(is_ttl)
         self.analysis_ttl_smooth_window.setEnabled(is_ttl)
+
+    def _read_analysis_config(self, dataset_id: str) -> dict:
+        try:
+            t_start = self._parse_float_or_none(self.analysis_t_start)
+            t_end = self._parse_float_or_none(self.analysis_t_end)
+            target_fs = float(self.analysis_target_fs.text().strip())
+            dt = float(self.analysis_dt.text().strip())
+            overlap = float(self.analysis_overlap.text().strip())
+
+            smooth_window = self.analysis_ttl_smooth_window
+            smooth_text = smooth_window.text().strip() if smooth_window.isEnabled() else ""
+            speed_params = {
+                "speed_signal_key": self.analysis_speed_signal.currentData(),
+                "speed_mode": self.analysis_speed_mode.currentData(),
+                "speed_fs_override": self._parse_float_or_none(self.analysis_speed_fs_override),
+                "pulses_per_rev": self._parse_float_or_none(self.analysis_pulses_per_rev),
+                "ttl_threshold": self._parse_float_or_none(self.analysis_ttl_threshold),
+                "ttl_edge": self.analysis_ttl_edge.currentText(),
+                "ttl_min_pulse_distance_s": self._parse_float_or_none(self.analysis_ttl_min_pulse_distance),
+                "ttl_smooth_window": int(smooth_text or "1"),
+            }
+        except ValueError as exc:
+            raise ValueError(f"One or more analysis parameters are not valid numbers.\n\n{exc}") from exc
+
+        errors = validate_manual_time_window(t_start, t_end)
+
+        if not np.isfinite(target_fs) or target_fs <= 0:
+            errors.append("Target fs must be > 0.")
+        if not np.isfinite(dt) or dt <= 0:
+            errors.append("dt must be > 0.")
+        if not (0 <= overlap < 1):
+            errors.append("Overlap must be in [0, 1).")
+
+        errors.extend(validate_speed_source_config(**speed_params))
+        if errors:
+            raise ValueError("\n".join(f"- {err}" for err in errors))
+
+        return build_dataset_analysis_config(
+            dataset_id=dataset_id,
+            t_start=t_start,
+            t_end=t_end,
+            target_fs=target_fs,
+            dt=dt,
+            overlap=overlap,
+            **speed_params,
+        )
 
     def _store_analysis_config(self) -> None:
         ds = self._get_current_dataset()
@@ -1438,76 +1502,10 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            t_start = self._parse_float_or_none(self.analysis_t_start)
-            t_end = self._parse_float_or_none(self.analysis_t_end)
-            target_fs = float(self.analysis_target_fs.text().strip())
-            dt = float(self.analysis_dt.text().strip())
-            overlap = float(self.analysis_overlap.text().strip())
-
-            speed_signal_key = self.analysis_speed_signal.currentData()
-            speed_mode = self.analysis_speed_mode.currentData()
-            speed_fs_override = self._parse_float_or_none(self.analysis_speed_fs_override)
-            pulses_per_rev = self._parse_float_or_none(self.analysis_pulses_per_rev)
-            ttl_threshold = self._parse_float_or_none(self.analysis_ttl_threshold)
-            ttl_edge = self.analysis_ttl_edge.currentText().strip()
-            ttl_min_pulse_distance_s = self._parse_float_or_none(self.analysis_ttl_min_pulse_distance)
-
-            smooth_text = self.analysis_ttl_smooth_window.text().strip()
-            ttl_smooth_window = 1 if smooth_text == "" else int(smooth_text)
+            self.state.analysis_config[ds["id"]] = self._read_analysis_config(ds["id"])
         except ValueError as exc:
-            QMessageBox.critical(
-                self,
-                "Invalid parameters",
-                f"One or more analysis parameters are not valid numbers.\n\n{exc}",
-            )
+            QMessageBox.critical(self, "Invalid analysis config", str(exc))
             return
-
-        errors = validate_manual_time_window(t_start, t_end)
-
-        if target_fs <= 0:
-            errors.append("Target fs must be > 0.")
-        if dt <= 0:
-            errors.append("dt must be > 0.")
-        if not (0 <= overlap < 1):
-            errors.append("Overlap must be in [0, 1).")
-
-        errors.extend(
-            validate_speed_source_config(
-                speed_signal_key=speed_signal_key,
-                speed_mode=speed_mode,
-                speed_fs_override=speed_fs_override,
-                pulses_per_rev=pulses_per_rev,
-                ttl_threshold=ttl_threshold,
-                ttl_edge=ttl_edge,
-                ttl_min_pulse_distance_s=ttl_min_pulse_distance_s,
-                ttl_smooth_window=ttl_smooth_window,
-            )
-        )
-
-        if errors:
-            QMessageBox.critical(
-                self,
-                "Invalid analysis config",
-                "\n".join(f"- {err}" for err in errors),
-            )
-            return
-
-        self.state.analysis_config[ds["id"]] = build_dataset_analysis_config(
-            dataset_id=ds["id"],
-            t_start=t_start,
-            t_end=t_end,
-            target_fs=target_fs,
-            dt=dt,
-            overlap=overlap,
-            speed_signal_key=speed_signal_key,
-            speed_mode=speed_mode,
-            speed_fs_override=speed_fs_override,
-            pulses_per_rev=pulses_per_rev,
-            ttl_threshold=ttl_threshold,
-            ttl_edge=ttl_edge,
-            ttl_min_pulse_distance_s=ttl_min_pulse_distance_s,
-            ttl_smooth_window=ttl_smooth_window,
-        )
 
         self._refresh_analysis_tab()
 
@@ -1661,76 +1659,22 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "RPM preview", "No dataset selected")
             return
 
-        cfg = self.state.analysis_config.get(ds["id"])
-        if not cfg:
-            QMessageBox.warning(self, "RPM preview", "No analysis config found")
-            return
-
         try:
-            from app.workflows.analysis_input_builder import _extract_speed_from_config
-
-            speed = _extract_speed_from_config(ds, cfg)
-
-            rpm = speed["samples"]
-            t = speed["time"]
-
+            cfg = self._read_analysis_config(ds["id"])
+            speed = build_speed_inputs(ds, cfg)
+            fig = Figure(layout="constrained")
+            plot_speed_preview(fig, speed, cfg)
         except Exception as exc:
             QMessageBox.critical(self, "RPM preview error", str(exc))
             return
 
-        # ---- plot window ----
-        win = QWidget()
-        win.setWindowTitle("RPM preview")
+        win = QWidget(self, Qt.Window)
+        win.setAttribute(Qt.WA_DeleteOnClose)
+        win.setWindowTitle(f"RPM preview — {ds['name']} | {speed['signal_key']}")
         layout = QVBoxLayout(win)
-
-        fig = Figure(figsize=(6, 4))
-        canvas = FigureCanvas(fig)
-        ax = fig.add_subplot(111)
-
-        ax.plot(t, rpm)
-
-        # --- vertical lines for selected time window ---
-        tw = cfg.get("time_window", {})
-
-        start_s = tw.get("start_s")
-        end_s = tw.get("end_s")
-
-        if start_s is not None:
-            ax.axvline(
-                start_s,
-                color="green",
-                linestyle="--",
-                linewidth=2,
-                label="Start"
-            )
-
-        if end_s is not None:
-            ax.axvline(
-                end_s,
-                color="red",
-                linestyle="--",
-                linewidth=2,
-                label="End"
-            )
-
-        ax.set_title("RPM vs Time")
-        ax.set_xlabel("Time [s]")
-        ax.set_ylabel("RPM")
-        ax.grid(True)
-
-        if start_s is not None or end_s is not None:
-            ax.legend()
-
-        layout.addWidget(canvas)
-
-        win.resize(800, 500)
+        layout.addWidget(FigureCanvas(fig))
+        win.resize(900, 640 if speed["mode"] == "ttl_pulse" else 480)
         win.show()
-
-        # importante per evitare garbage collection
-        self._rpm_windows = getattr(self, "_rpm_windows", [])
-        self._rpm_windows.append(win)
-
-
 
     def _run_stft_preview(self) -> None:
         dataset_id = self.results_dataset_combo.currentData()

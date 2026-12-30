@@ -56,8 +56,6 @@ def validate_analysis_inputs(dataset: dict) -> list[str]:
 
     if len(mapped["tacho"]) == 0:
         messages.append("Missing tacho channel.")
-    elif len(mapped["tacho"]) > 1:
-        messages.append("More than one tacho channel mapped.")
 
     if len(mapped["acc"]) == 0 and len(mapped["mic"]) == 0:
         messages.append("No accelerometer or microphone channels mapped.")

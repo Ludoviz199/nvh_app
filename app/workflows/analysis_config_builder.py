@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 
 def build_dataset_analysis_config(
     dataset_id: str,
@@ -49,6 +51,8 @@ def validate_manual_time_window(t_start: float | None, t_end: float | None) -> l
         errors.append("Manual time window requires both start and end.")
         return errors
 
+    if not isfinite(t_start) or not isfinite(t_end):
+        return ["Start and end time must be finite."]
     if t_end <= t_start:
         errors.append("End time must be greater than start time.")
 
@@ -74,25 +78,27 @@ def validate_speed_source_config(
     if not speed_signal_key:
         errors.append("Speed source signal must be selected.")
 
-    if speed_mode not in {"rpm_direct", "ttl_pulse"}:
-        errors.append("Speed mode must be 'rpm_direct' or 'ttl_pulse'.")
+    if speed_mode not in {"rpm_direct", "rpm_can", "ttl_pulse"}:
+        errors.append("Choose RPM direct, RPM (CAN) or TTL pulse.")
 
-    if speed_fs_override is not None and speed_fs_override <= 0:
+    if speed_fs_override is not None and (not isfinite(speed_fs_override) or speed_fs_override <= 0):
         errors.append("Speed fs override must be > 0.")
 
     if speed_mode == "ttl_pulse":
         if pulses_per_rev is None:
             errors.append("TTL mode requires pulses per rev.")
-        elif pulses_per_rev <= 0:
+        elif not isfinite(pulses_per_rev) or pulses_per_rev <= 0:
             errors.append("Pulses per rev must be > 0.")
 
-        if ttl_threshold is None:
-            errors.append("TTL mode requires a threshold.")
+        if ttl_threshold is None or not isfinite(ttl_threshold):
+            errors.append("TTL mode requires a finite threshold.")
 
         if ttl_edge not in {"rising", "falling"}:
             errors.append("TTL edge must be 'rising' or 'falling'.")
 
-        if ttl_min_pulse_distance_s is not None and ttl_min_pulse_distance_s < 0:
+        if ttl_min_pulse_distance_s is not None and (
+            not isfinite(ttl_min_pulse_distance_s) or ttl_min_pulse_distance_s < 0
+        ):
             errors.append("TTL minimum pulse distance must be >= 0.")
 
         if ttl_smooth_window < 1:
