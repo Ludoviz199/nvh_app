@@ -24,3 +24,12 @@ def import_measurement(path: str | Path) -> MeasurementFile:
     registry = build_registry()
     loader = registry.get_loader_for_path(file_path)
     return loader.load(file_path)
+
+
+def initial_assignments(measurement: MeasurementFile) -> dict:
+    """Use roles supplied by a file reader only when adding a new dataset."""
+    return {
+        key: {"role": sig.metadata["role"], "group": "", "axis": ""}
+        for key, sig in measurement.signals.items()
+        if sig.metadata.get("role")
+    }

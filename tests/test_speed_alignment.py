@@ -84,6 +84,22 @@ class SpeedAlignmentTests(unittest.TestCase):
         inputs = build_analysis_inputs(self.dataset, self.config)
         np.testing.assert_array_equal(inputs["speed"]["samples_uniform"], rpm)
 
+    def test_direct_rpm_can_start_one_fraction_of_a_sample_after_the_accelerometer(self):
+        t = 20e-6 + np.arange(2000) / 20000
+        self.signals["acc"] = SignalData("Motor", np.zeros(5000), fs=50000)
+        self.signals["speed"] = SignalData("Speed_CNT", 900 + 1000 * t, time=t, fs=20000)
+        self.config["time_window"] = {"start_s": 0, "end_s": 0.1}
+        self.config["processing"]["target_fs"] = 50000
+        inputs = build_analysis_inputs(self.dataset, self.config)
+        speed = inputs["speed"]
+        np.testing.assert_array_equal(speed["time_uniform"], inputs["acc"][0]["time_uniform"])
+        np.testing.assert_array_equal(speed["source"]["time"], t)
+        self.assertAlmostEqual(speed["samples_uniform"][0], 900.02)
+        self.assertAlmostEqual(speed["samples_uniform"][1000], 920)
+        self.signals["speed"].time = t + 0.001
+        with self.assertRaisesRegex(ValueError, "speed signal range"):
+            build_speed_inputs(self.dataset, self.config)
+
     def test_can_frames_rounded_to_accelerometer_samples_cover_the_full_window(self):
         times = np.arange(25600) / 25600
         indices = np.rint(np.arange(1000) * 25.6).astype(int)

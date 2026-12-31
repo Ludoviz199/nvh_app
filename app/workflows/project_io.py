@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app.gui.state import AppState
 from app.workflows.import_workflow import import_measurement
+from app.workflows.mat_import import apply_mat_config
 
 
 PROJECT_FILE_VERSION = 1
@@ -32,6 +33,7 @@ def save_project(state: AppState, path: str | Path) -> None:
                 "format_name": raw.format_name,
                 "tags": ds.get("tags", []),
                 "assignments": ds.get("assignments", {}),
+                "import_config": ds.get("import_config", {}),
             }
         )
 
@@ -53,6 +55,9 @@ def load_project(path: str | Path) -> AppState:
     for ds_payload in payload.get("datasets", []):
         source_path = Path(ds_payload["source_path"])
         measurement = import_measurement(source_path)
+        import_config = ds_payload.get("import_config", {})
+        if measurement.format_name == "mat" and import_config:
+            apply_mat_config(measurement, import_config)
 
         dataset = {
             "id": ds_payload["id"],
@@ -60,6 +65,7 @@ def load_project(path: str | Path) -> AppState:
             "raw": measurement,
             "tags": ds_payload.get("tags", []),
             "assignments": ds_payload.get("assignments", {}),
+            "import_config": import_config,
         }
 
         state.datasets.append(dataset)

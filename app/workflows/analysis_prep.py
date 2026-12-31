@@ -1,5 +1,25 @@
 from __future__ import annotations
 
+from app.core.models.signals import SignalData
+from app.workflows.speed_extraction import speed_extraction_v1
+
+
+def suggested_trigger_window(signal: SignalData, threshold: float) -> tuple[float, float] | None:
+    """Limit the initial window to measured pulse intervals, leaving the full signal intact."""
+    ppr = signal.metadata.get("pulses_per_rev")
+    if not ppr or signal.fs is None:
+        return None
+    try:
+        _, times = speed_extraction_v1(
+            signal.samples, signal.fs, threshold, ppr, time=signal.time,
+        )
+    except ValueError:
+        # A different threshold or edge may be needed. Keep manual settings available.
+        return None
+    if len(times) < 2:
+        return None
+    return float(times[0]), float(times[-1])
+
 
 def collect_mapped_channels(dataset: dict) -> dict:
     """

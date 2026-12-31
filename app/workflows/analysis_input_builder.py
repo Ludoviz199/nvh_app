@@ -116,9 +116,10 @@ def build_speed_inputs(dataset: dict, dataset_cfg: dict) -> dict:
     source = _extract_speed_from_config(dataset, dataset_cfg)
     t_source = source["input_time"]
     # Check the sample instants, since the requested end is exclusive.
-    # CAN frames may arrive up to one message period after acquisition starts.
+    # Independent RPM and acquisition clocks can differ by one input sample.
+    # Hold the first RPM across that gap without shifting the original timestamps.
     period = 1.0 / source["fs_in"]
-    earliest = t_source[0] - period if source["mode"] == "rpm_can" else t_source[0]
+    earliest = t_source[0] - period if source["mode"] in {"rpm_direct", "rpm_can"} else t_source[0]
     stop = t_source[-1] + period
     t_uniform = build_uniform_timebase(start, end, target_fs)
     if start < earliest - 1e-9 or t_uniform[-1] >= stop:

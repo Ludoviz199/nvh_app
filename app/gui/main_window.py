@@ -52,11 +52,13 @@ from app.workflows.stft_runner import (
     run_stft_for_all_channels,
 )
 
+from app.gui.mat_import_dialog import MatImportDialog, ROLE_OPTIONS
 from app.gui.state import AppState
-from app.workflows.import_workflow import build_registry, import_measurement
+from app.workflows.import_workflow import build_registry, import_measurement, initial_assignments
+from app.workflows.mat_import import apply_mat_config, is_pulse_channel, needs_mat_configuration
 from app.workflows.project_io import save_project, load_project
 from app.workflows.analysis_input_builder import build_speed_inputs
-from app.workflows.analysis_prep import collect_mapped_channels, validate_analysis_inputs
+from app.workflows.analysis_prep import collect_mapped_channels, suggested_trigger_window, validate_analysis_inputs
 from app.workflows.analysis_config_builder import (
     build_dataset_analysis_config,
     validate_manual_time_window,
@@ -81,7 +83,6 @@ from app.workflows.compare_rms_band import run_compare_rms_bands
 
 from PySide6.QtWidgets import QAbstractItemView
 
-ROLE_OPTIONS = ["", "tacho", "acc", "mic", "other"]
 GROUP_OPTIONS = ["", "gearbox", "motor", "housing", "acoustic", "generic"]
 AXIS_OPTIONS = ["", "x", "y", "z"]
 SPEED_MODE_OPTIONS = [
@@ -280,6 +281,7 @@ class MainWindow(QMainWindow):
             "Leave blank to use its original timestamps or sampling rate."
         )
         self.analysis_speed_signal.currentIndexChanged.connect(self.analysis_speed_fs_override.clear)
+        self.analysis_speed_signal.activated.connect(self._apply_trigger_defaults)
         self.analysis_pulses_per_rev = QLineEdit()
         self.analysis_ttl_threshold = QLineEdit("2.5")
         self.analysis_ttl_edge = QComboBox()
@@ -822,33 +824,44 @@ class MainWindow(QMainWindow):
         if not path:
             return
 
+        import_config = {}
         try:
             measurement = import_measurement(path)
+            default_name = measurement.source_path.stem
+            if needs_mat_configuration(measurement):
+                dialog = MatImportDialog(measurement, self)
+                try:
+                    if not dialog.exec():
+                        return
+                    name = dialog.name_edit.text().strip() or default_name
+                    assignments = dialog.assignments()
+                    import_config = dialog.import_config()
+                    apply_mat_config(measurement, import_config)
+                finally:
+                    dialog.deleteLater()
+            else:
+                assignments = initial_assignments(measurement)
+                prompt = "Name:"
+                if measurement.format_name == "vmgears":
+                    first = next(iter(measurement.signals.values()))
+                    prompt = (
+                        f"VMGears   ·   {len(measurement.signals)} channels   ·   "
+                        f"{first.fs:g} Hz   ·   {first.n_samples / first.fs:g} s\nDataset name"
+                    )
+                name, ok = QInputDialog.getText(self, "Dataset name", prompt, text=default_name)
+                if not ok or not name:
+                    name = default_name
         except Exception as e:
-            QMessageBox.critical(self, "Error", str(e))
+            QMessageBox.critical(self, "Import error", str(e))
             return
-
-        default_name = (
-            measurement.source_path.stem
-            if hasattr(measurement, "source_path")
-            else f"Dataset_{len(self.state.datasets) + 1}"
-        )
-
-        name, ok = QInputDialog.getText(
-            self,
-            "Dataset name",
-            "Name:",
-            text=default_name,
-        )
-        if not ok or not name:
-            name = default_name
 
         dataset = {
             "id": str(uuid.uuid4()),
             "name": name,
             "raw": measurement,
             "tags": [],
-            "assignments": {},
+            "assignments": assignments,
+            "import_config": import_config,
         }
 
         self.state.datasets.append(dataset)
@@ -1246,6 +1259,10 @@ class MainWindow(QMainWindow):
 
         lines = []
 
+        if ds["raw"].format_name == "vmgears" and not analysis_cfg and self.analysis_t_start.text():
+            lines.append("The suggested time window covers measured trigger intervals. Both limits are editable.")
+            lines.append("")
+
         if validation_errors:
             lines.append("Validation:")
             for msg in validation_errors:
@@ -1380,6 +1397,19 @@ class MainWindow(QMainWindow):
 
     def _on_speed_mode_changed(self, index: int) -> None:
         self._update_speed_mode_fields()
+
+    def _apply_trigger_defaults(self) -> None:
+        ds = self._get_current_dataset()
+        if not ds or ds["raw"].format_name != "vmgears":
+            return
+        sig = ds["raw"].signals.get(self.analysis_speed_signal.currentData())
+        self.analysis_pulses_per_rev.clear()
+        if sig is None or sig.metadata.get("role") != "tacho":
+            return
+        self.analysis_speed_mode.setCurrentIndex(self.analysis_speed_mode.findData("ttl_pulse"))
+        ppr = sig.metadata.get("pulses_per_rev")
+        if ppr is not None:
+            self.analysis_pulses_per_rev.setText(f"{ppr:g}")
 
     def _apply_mapping_table(self) -> None:
         ds = self._get_current_dataset()
@@ -1540,13 +1570,21 @@ class MainWindow(QMainWindow):
             self.analysis_dt.setText("0.4")
             self.analysis_overlap.setText("0.5")
             self._prefill_speed_signal_from_mapping(dataset)
-            self.analysis_speed_mode.setCurrentIndex(0)
+            selected = dataset["raw"].signals.get(self.analysis_speed_signal.currentData())
+            mode = "ttl_pulse" if selected is not None and is_pulse_channel(selected) else "rpm_direct"
+            self.analysis_speed_mode.setCurrentIndex(self.analysis_speed_mode.findData(mode))
             self.analysis_speed_fs_override.setText("")
             self.analysis_pulses_per_rev.setText("")
             self.analysis_ttl_threshold.setText("2.5")
             self.analysis_ttl_edge.setCurrentText("rising")
             self.analysis_ttl_min_pulse_distance.setText("")
             self.analysis_ttl_smooth_window.setText("1")
+            if dataset["raw"].format_name == "vmgears" and selected is not None:
+                self._apply_trigger_defaults()
+                window = suggested_trigger_window(selected, float(self.analysis_ttl_threshold.text()))
+                if window:
+                    self.analysis_t_start.setText(str(window[0]))
+                    self.analysis_t_end.setText(str(window[1]))
             return
 
         tw = cfg.get("time_window", {})
@@ -1626,10 +1664,22 @@ class MainWindow(QMainWindow):
 
         lines.append(f"Name: {getattr(sig, 'name', '')}")
         lines.append(f"Samples: {len(sig.samples)}")
-        lines.append(f"Unit: {getattr(sig, 'unit', '')}")
-        lines.append(f"fs (declared): {getattr(sig, 'fs', None)}")
+        lines.append(f"Unit: {sig.unit or 'Unknown'}")
+        fs_label = "entered at import" if sig.metadata.get("fs_from_import") else "declared"
+        lines.append(f"fs ({fs_label}): {sig.fs}")
         lines.append(f"fs (inferred): {inferred_fs}")
         lines.append(f"Has time vector: {getattr(sig, 'time', None) is not None}")
+
+        if "sensor_type" in sig.metadata:
+            lines.append(f"VMGears sensor: {sig.metadata['sensor_type']}")
+            if sig.metadata.get("trigger_type"):
+                lines.append(f"Trigger type: {sig.metadata['trigger_type']}")
+            if sig.metadata.get("pulses_per_rev"):
+                lines.append(f"Pulses per revolution: {sig.metadata['pulses_per_rev']:g}")
+            if sig.metadata.get("sensitivity"):
+                sensitivity = sig.metadata["sensitivity"]
+                unit = sig.metadata.get("sensitivity_unit", "")
+                lines.append(f"Transducer sensitivity: {sensitivity} {unit}".rstrip())
 
         if len(sig.samples) > 0:
             lines.extend([
